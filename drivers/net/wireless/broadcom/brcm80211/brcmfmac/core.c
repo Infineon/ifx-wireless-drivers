@@ -643,7 +643,7 @@ void brcmf_netif_rx(struct brcmf_if *ifp, struct sk_buff *skb, bool inirq)
 	if (!brcmf_netif_rx_preprocess(ifp, skb))
 		return;
 
-	brcmf_dbg(DATA, "rx proto=0x%X\n", ntohs(skb->protocol));
+	brcmf_dbg(DATA, "skb=0x%p, rx proto=0x%X\n", skb, ntohs(skb->protocol));
 #if (KERNEL_VERSION(5, 18, 0) <= LINUX_VERSION_CODE)
 	netif_rx(skb);
 #else
