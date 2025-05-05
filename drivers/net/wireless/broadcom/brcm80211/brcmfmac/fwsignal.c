@@ -1932,7 +1932,8 @@ void brcmf_fws_rxreorder(struct brcmf_if *ifp, struct sk_buff *pkt, bool inirq)
 	/* validate flags and flow id */
 	if (flags == 0xFF) {
 		bphy_err(drvr, "invalid flags...so ignore this packet\n");
-		brcmf_netif_rx(ifp, pkt, inirq);
+		if (pkt->len)
+			brcmf_netif_rx(ifp, pkt, inirq);
 		return;
 	}
 
@@ -1944,14 +1945,17 @@ void brcmf_fws_rxreorder(struct brcmf_if *ifp, struct sk_buff *pkt, bool inirq)
 		if (rfi == NULL) {
 			brcmf_dbg(INFO, "received flags to cleanup, but no flow (%d) yet\n",
 				  flow_id);
-			brcmf_netif_rx(ifp, pkt, inirq);
+			if (pkt->len)
+				brcmf_netif_rx(ifp, pkt, inirq);
 			return;
 		}
 
 		brcmf_rxreorder_get_skb_list(rfi, rfi->exp_idx, rfi->exp_idx,
 					     &reorder_list);
 		/* add the last packet */
-		__skb_queue_tail(&reorder_list, pkt);
+		if (pkt->len)
+			__skb_queue_tail(&reorder_list, pkt);
+
 		kfree(rfi);
 		ifp->drvr->reorder_flows[flow_id] = NULL;
 		goto netif_rx;
@@ -1969,7 +1973,8 @@ void brcmf_fws_rxreorder(struct brcmf_if *ifp, struct sk_buff *pkt, bool inirq)
 		rfi = kzalloc(buf_size, GFP_ATOMIC);
 		if (rfi == NULL) {
 			bphy_err(drvr, "failed to alloc buffer\n");
-			brcmf_netif_rx(ifp, pkt, inirq);
+			if (pkt->len)
+				brcmf_netif_rx(ifp, pkt, inirq);
 			return;
 		}
 
@@ -1989,8 +1994,10 @@ void brcmf_fws_rxreorder(struct brcmf_if *ifp, struct sk_buff *pkt, bool inirq)
 		rfi->cur_idx = reorder_data[BRCMF_RXREORDER_CURIDX_OFFSET];
 		rfi->exp_idx = reorder_data[BRCMF_RXREORDER_EXPIDX_OFFSET];
 		rfi->max_idx = reorder_data[BRCMF_RXREORDER_MAXIDX_OFFSET];
-		rfi->pktslots[rfi->cur_idx] = pkt;
-		rfi->pend_pkts++;
+		if (pkt->len) {
+			rfi->pktslots[rfi->cur_idx] = pkt;
+			rfi->pend_pkts++;
+		}
 		brcmf_dbg(DATA, "flow-%d: new hole %d (%d), pending %d\n",
 			  flow_id, rfi->cur_idx, rfi->exp_idx, rfi->pend_pkts);
 	} else if (flags & BRCMF_RXREORDER_CURIDX_VALID) {
@@ -2006,8 +2013,10 @@ void brcmf_fws_rxreorder(struct brcmf_if *ifp, struct sk_buff *pkt, bool inirq)
 				rfi->pktslots[cur_idx] = NULL;
 				rfi->pend_pkts--;
 			}
-			rfi->pktslots[cur_idx] = pkt;
-			rfi->pend_pkts++;
+			if (pkt->len) {
+				rfi->pktslots[cur_idx] = pkt;
+				rfi->pend_pkts++;
+			}
 			rfi->cur_idx = cur_idx;
 			brcmf_dbg(DATA, "flow-%d: store pkt %d (%d), pending %d\n",
 				  flow_id, cur_idx, exp_idx, rfi->pend_pkts);
@@ -2024,9 +2033,10 @@ void brcmf_fws_rxreorder(struct brcmf_if *ifp, struct sk_buff *pkt, bool inirq)
 				rfi->pktslots[cur_idx] = NULL;
 				rfi->pend_pkts--;
 			}
-			rfi->pktslots[cur_idx] = pkt;
-			rfi->pend_pkts++;
-
+			if (pkt->len) {
+				rfi->pktslots[cur_idx] = pkt;
+				rfi->pend_pkts++;
+			}
 			/* got the expected one. flush from current to expected
 			 * and update expected
 			 */
@@ -2056,11 +2066,13 @@ void brcmf_fws_rxreorder(struct brcmf_if *ifp, struct sk_buff *pkt, bool inirq)
 			brcmf_rxreorder_get_skb_list(rfi, rfi->exp_idx, end_idx,
 						     &reorder_list);
 
-			if (exp_idx == ((cur_idx + 1) % (rfi->max_idx + 1))) {
-				__skb_queue_tail(&reorder_list, pkt);
-			} else {
-				rfi->pktslots[cur_idx] = pkt;
-				rfi->pend_pkts++;
+			if (pkt->len) {
+				if (exp_idx == ((cur_idx + 1) % (rfi->max_idx + 1))) {
+					__skb_queue_tail(&reorder_list, pkt);
+				} else {
+					rfi->pktslots[cur_idx] = pkt;
+					rfi->pend_pkts++;
+				}
 			}
 			rfi->exp_idx = exp_idx;
 			rfi->cur_idx = cur_idx;
@@ -2078,10 +2090,13 @@ void brcmf_fws_rxreorder(struct brcmf_if *ifp, struct sk_buff *pkt, bool inirq)
 
 		brcmf_rxreorder_get_skb_list(rfi, rfi->exp_idx, end_idx,
 					     &reorder_list);
-		__skb_queue_tail(&reorder_list, pkt);
+		if (pkt->len)
+			__skb_queue_tail(&reorder_list, pkt);
+
 		/* set the new expected idx */
 		rfi->exp_idx = exp_idx;
 	}
+
 netif_rx:
 	skb_queue_walk_safe(&reorder_list, pkt, pnext) {
 		__skb_unlink(pkt, &reorder_list);
@@ -2091,7 +2106,7 @@ netif_rx:
 
 void brcmf_fws_hdrpull(struct brcmf_if *ifp, s16 siglen, struct sk_buff *skb)
 {
-	struct brcmf_skb_reorder_data *rd;
+	struct brcmf_skb_reorder_data *rd = NULL;
 	struct brcmf_fws_info *fws = drvr_to_fws(ifp->drvr);
 	u8 *signal_data;
 	s16 data_len;
@@ -2209,8 +2224,14 @@ void brcmf_fws_hdrpull(struct brcmf_if *ifp, s16 siglen, struct sk_buff *skb)
 
 	/* this may be a signal-only packet
 	 */
-	if (skb->len == 0)
+	if (skb->len == 0) {
+		if (rd) {
+			brcmf_dbg(DATA, "reorder signal only pacekt, handle it\n");
+			/* skb stays owned by caller; brcmf_rx_hdrpull() frees it */
+			brcmf_fws_rxreorder(ifp, skb, true);
+		}
 		fws->stats.header_only_pkt++;
+	}
 }
 
 static u8 brcmf_fws_precommit_skb(struct brcmf_fws_info *fws, int fifo,
