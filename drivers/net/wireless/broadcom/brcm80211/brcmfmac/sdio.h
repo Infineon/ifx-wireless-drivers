@@ -12,7 +12,7 @@
 #include "firmware.h"
 
 
-#if (KERNEL_VERSION(6, 1, 110) >= LINUX_VERSION_CODE)
+#if (KERNEL_VERSION(6, 1, 145) >= LINUX_VERSION_CODE)
 #if (KERNEL_VERSION(4, 11, 0) <= LINUX_VERSION_CODE)
 #include <uapi/linux/sched/types.h>
 #endif /* kernel 4.11.0 */
