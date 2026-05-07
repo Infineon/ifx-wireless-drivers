@@ -1787,7 +1787,9 @@ brcmf_run_escan(struct brcmf_cfg80211_info *cfg, struct brcmf_if *ifp,
 	params->action = cpu_to_le16(WL_ESCAN_ACTION_START);
 	params->sync_id = cpu_to_le16(0x1234);
 
+	ifp->fwil_fwerr = true;
 	err = brcmf_fil_iovar_data_set(ifp, "escan", params, params_size);
+	ifp->fwil_fwerr = false;
 	if (err) {
 		if (err == -EBUSY)
 			brcmf_dbg(INFO, "system busy : escan canceled\n");
