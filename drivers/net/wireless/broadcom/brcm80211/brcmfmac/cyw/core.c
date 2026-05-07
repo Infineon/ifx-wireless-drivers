@@ -31,7 +31,7 @@ static int brcmf_cyw_set_sae_pwd(struct brcmf_if *ifp,
 	memcpy(sae_pwd.key, crypto->sae_pwd, pwd_len);
 
 	err = brcmf_fil_iovar_data_set(ifp, "sae_password", &sae_pwd,
-				       sizeof(sae_pwd));
+				       sizeof(sae_pwd), NULL);
 	if (err < 0)
 		bphy_err(drvr, "failed to set SAE password in firmware (len=%u)\n",
 			 pwd_len);
