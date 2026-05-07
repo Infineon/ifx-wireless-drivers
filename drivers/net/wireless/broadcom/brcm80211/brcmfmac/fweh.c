@@ -427,12 +427,12 @@ int brcmf_fweh_activate_events(struct brcmf_if *ifp)
 	eventmask_msg->len = BRCMF_EVENTING_MASK_LEN;
 
 	err = brcmf_fil_iovar_data_set(ifp, "event_msgs_ext", eventmask_msg,
-				       msglen);
+				       msglen, NULL);
 	if (!err)
 		goto end;
 
 	err = brcmf_fil_iovar_data_set(ifp, "event_msgs", eventmask_msg->mask,
-				       BRCMF_EVENTING_MASK_LEN);
+				       BRCMF_EVENTING_MASK_LEN, NULL);
 	if (err)
 		bphy_err(drvr, "Set event_msgs error (%d)\n", err);
 
