@@ -1430,6 +1430,19 @@ bool brcmf_is_apmode_operating(struct wiphy *wiphy)
 	return ret;
 }
 
+static bool brcmf_sta_connected(struct brcmf_cfg80211_info *cfg)
+{
+	struct brcmf_cfg80211_vif *vif;
+
+	list_for_each_entry(vif, &cfg->vif_list, list) {
+		if (vif->wdev.iftype == NL80211_IFTYPE_STATION &&
+		    test_bit(BRCMF_VIF_STATUS_CONNECTED, &vif->sme_state))
+			return true;
+	}
+
+	return false;
+}
+
 s32 brcmf_notify_escan_complete(struct brcmf_cfg80211_info *cfg,
 				struct brcmf_if *ifp, bool aborted,
 				bool fw_abort)
@@ -6062,6 +6075,39 @@ brcmf_parse_configure_security(struct brcmf_if *ifp,
 	return err;
 }
 
+static int brcmf_cfg80211_verify_ap_bss(struct brcmf_if *ifp,
+					const char *stage)
+{
+	struct brcmf_pub *drvr = ifp->drvr;
+	u8 bssid[ETH_ALEN];
+	u32 is_up;
+	s32 err;
+
+	err = brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_UP, &is_up);
+	if (err < 0) {
+		bphy_err(drvr, "%s: BRCMF_C_GET_UP error (%d)\n", stage, err);
+		return err;
+	}
+	if (!is_up) {
+		bphy_err(drvr, "%s: AP bsscfg is not up\n", stage);
+		return -EIO;
+	}
+
+	err = brcmf_fil_cmd_data_get(ifp, BRCMF_C_GET_BSSID, bssid,
+				     sizeof(bssid));
+	if (err < 0) {
+		bphy_err(drvr, "%s: BRCMF_C_GET_BSSID error (%d)\n",
+			 stage, err);
+		return err;
+	}
+	if (is_zero_ether_addr(bssid)) {
+		bphy_err(drvr, "%s: AP BSSID is zero\n", stage);
+		return -EIO;
+	}
+
+	return 0;
+}
+
 static s32
 brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 			struct cfg80211_ap_settings *settings)
@@ -6083,8 +6129,15 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 	bool mbss = false;
 	int is_11d;
 	bool supports_11d;
+	bool closednet;
 	struct bcm_xtlv *he_tlv;
 	struct brcmf_p2p_info *p2p = &cfg->p2p;
+	struct brcmf_cfg80211_vif *vif_walk;
+	bool fw_down = false;
+	bool ap_operating;
+	bool sta_connected;
+	bool do_radio_down;
+	bool delayed_mbss = false;
 
 	brcmf_dbg(TRACE, "ctrlchn=%d, center=%d, bw=%d, beacon_interval=%d, dtim_period=%d,\n",
 		  settings->chandef.chan->hw_value,
@@ -6094,24 +6147,24 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 		  settings->ssid, settings->ssid_len, settings->auth_type,
 		  settings->inactivity_timeout);
 	dev_role = ifp->vif->wdev.iftype;
-
 	if (dev_role == NL80211_IFTYPE_AP &&
 	    brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MBSS)) {
-		struct brcmf_cfg80211_vif *vif_walk;
-
 		list_for_each_entry(vif_walk, &cfg->vif_list, list) {
-			if (brcmf_is_apmode(vif_walk) &&
-			    check_vif_up(vif_walk) &&
-			    vif_walk != ifp->vif) {
-				/* found a vif is with the 1st AP type,
-				 * and it doesn't equal to the currect vif calls start_ap.
-				 * then it is mbss case.
-				 */
+			if (vif_walk == ifp->vif)
+				continue;
+
+			if (vif_walk->wdev.iftype != NL80211_IFTYPE_AP)
+				continue;
+
+			if (test_bit(BRCMF_VIF_STATUS_AP_CREATED,
+				     &vif_walk->sme_state)) {
 				mbss = true;
 				break;
 			}
 		}
 	}
+	ap_operating = brcmf_is_apmode_operating(wiphy);
+	sta_connected = brcmf_sta_connected(cfg);
 	brcmf_dbg(TRACE, "mbss %s\n", mbss ? "enabled" : "disabled");
 
 	/* store current 11d setting */
@@ -6179,16 +6232,23 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 			}
 		}
 
-		if ((dev_role == NL80211_IFTYPE_AP) &&
-		    ((ifp->ifidx == 0) ||
-		     (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_RSDB) &&
-		      !brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MCHAN)))) {
+		do_radio_down = (dev_role == NL80211_IFTYPE_AP) &&
+				((ifp->ifidx == 0) ||
+				 (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_RSDB) &&
+				  !brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MCHAN)));
+		if (do_radio_down && (ap_operating || sta_connected)) {
+			brcmf_dbg(INFO,
+				  "skip shared radio down while AP/STA traffic is active\n");
+			do_radio_down = false;
+		}
+		if (do_radio_down) {
 			err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_DOWN, 1);
 			if (err < 0) {
 				bphy_err(drvr, "BRCMF_C_DOWN error %d\n",
 					 err);
 				goto exit;
 			}
+			fw_down = true;
 			brcmf_fil_iovar_int_set(ifp, "apsta", 0, NULL);
 		}
 
@@ -6207,25 +6267,45 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 	if (dev_role == NL80211_IFTYPE_AP) {
 		u32 is_up;
 
-		if ((brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MBSS)) && !mbss) {
-			err = brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_UP, &is_up);
+		if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MBSS) && !mbss) {
+			err = brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_UP,
+						    &is_up);
 			if (err < 0) {
-				bphy_err(drvr, "BRCMF_C_GET_UP error (%d)\n", err);
+				bphy_err(drvr, "BRCMF_C_GET_UP error (%d)\n",
+					 err);
 				goto exit;
 			}
 
-			/* mbss must be set in DOWN state. */
-			if (is_up) {
-				err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_DOWN, 1);
+			/*
+			 * Enable firmware MBSS mode for the first SAP as well as
+			 * later MBSS APs. When STA/AP traffic is active, delay
+			 * runtime MBSS enable until this AP bsscfg is fully up
+			 * so firmware dyn_up_all reads valid AP state.
+			 */
+			if (is_up && !fw_down && (ap_operating || sta_connected)) {
+				delayed_mbss = true;
+				brcmf_dbg(INFO,
+					  "delay mbss enable until AP bsscfg is up\n");
+			} else if (is_up && !fw_down) {
+				err = brcmf_fil_cmd_int_set(ifp,
+							    BRCMF_C_DOWN, 1);
 				if (err < 0) {
-					bphy_err(drvr, "BRCMF_C_DOWN error (%d)\n", err);
+					bphy_err(drvr, "BRCMF_C_DOWN error (%d)\n",
+						 err);
 					goto exit;
 				}
+				fw_down = true;
 			}
-			err = brcmf_fil_iovar_int_set(ifp, "mbss", 1, NULL);
-			if (err < 0) {
-				bphy_err(drvr, "set mbss error (%d)\n", err);
-				goto exit;
+
+			if (!delayed_mbss) {
+				err = brcmf_fil_iovar_int_set(ifp, "mbss", 1,
+							      NULL);
+				if (err < 0) {
+					bphy_err(drvr, "set mbss error (%d)\n",
+						 err);
+					goto exit;
+				}
+				mbss = true;
 			}
 		}
 
@@ -6257,14 +6337,7 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 			goto exit;
 		}
 
-		err = brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_UP, &is_up);
-		if (err < 0) {
-			bphy_err(drvr, "BRCMF_C_GET_UP error (%d)\n", err);
-			goto exit;
-		}
-
-		if (!is_up)
-			err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_UP, 1);
+		err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_UP, 1);
 		if (err < 0) {
 			bphy_err(drvr, "BRCMF_C_UP error (%d)\n", err);
 			goto exit;
@@ -6312,8 +6385,23 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 			goto exit;
 		}
 
-		err = brcmf_fil_iovar_int_set(ifp, "closednet",
-					      settings->hidden_ssid, NULL);
+		err = brcmf_cfg80211_verify_ap_bss(ifp, "post SET_SSID");
+		if (err < 0)
+			goto exit;
+
+		if (delayed_mbss) {
+			err = brcmf_fil_iovar_int_set(ifp, "mbss", 1, NULL);
+			if (err < 0) {
+				bphy_err(drvr, "set mbss error (%d)\n",
+					 err);
+				goto exit;
+			}
+			mbss = true;
+		}
+
+		closednet =
+			(settings->hidden_ssid != NL80211_HIDDEN_SSID_NOT_IN_USE);
+		err = brcmf_fil_iovar_int_set(ifp, "closednet",	closednet, NULL);
 		if (err) {
 			bphy_err(drvr, "%s closednet error (%d)\n",
 				 settings->hidden_ssid ?
@@ -6379,9 +6467,11 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 	brcmf_net_setcarrier(ifp, true);
 
 exit:
-	if ((err) && (!mbss)) {
-		brcmf_set_mpc(ifp, 1);
-		brcmf_configure_arp_nd_offload(ifp, true);
+	if (err) {
+		if (!mbss) {
+			brcmf_set_mpc(ifp, 1);
+			brcmf_configure_arp_nd_offload(ifp, true);
+		}
 	} else {
 		cfg->num_softap++;
 		brcmf_dbg(TRACE, "Num of SoftAP %u\n", cfg->num_softap);
@@ -6396,10 +6486,13 @@ static int brcmf_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *ndev,
 	struct brcmf_if *ifp = netdev_priv(ndev);
 	struct brcmf_pub *drvr = cfg->pub;
 	struct brcmf_cfg80211_profile *profile = &ifp->vif->profile;
-	s32 err;
+	s32 err = 0;
 	struct brcmf_fil_bss_enable_le bss_enable;
 	struct brcmf_join_params join_params;
 	s32 apsta = 0;
+	bool apsta_valid = false;
+	bool fw_down = false;
+	bool keep_radio_ap_active = false;
 
 	brcmf_dbg(TRACE, "Enter\n");
 
@@ -6416,7 +6509,11 @@ static int brcmf_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *ndev,
 			profile->use_fwauth = BIT(BRCMF_PROFILE_FWAUTH_NONE);
 		}
 
-		cfg->num_softap--;
+		if (WARN_ON(!cfg->num_softap))
+			cfg->num_softap = 0;
+		else
+			cfg->num_softap--;
+		clear_bit(BRCMF_VIF_STATUS_AP_CREATED, &ifp->vif->sme_state);
 
 		/* Clear bss configuration and SSID */
 		bss_enable.bsscfgidx = cpu_to_le32(ifp->bsscfgidx);
@@ -6432,9 +6529,12 @@ static int brcmf_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *ndev,
 		if (err < 0)
 			bphy_err(drvr, "SET SSID error (%d)\n", err);
 
+		brcmf_vif_clear_mgmt_ies(ifp->vif);
+
 		if (cfg->num_softap) {
 			brcmf_dbg(TRACE, "Num of SoftAP %u\n", cfg->num_softap);
-			return 0;
+			keep_radio_ap_active = true;
+			goto cleanup;
 		}
 
 		/* First BSS doesn't get a full reset */
@@ -6444,11 +6544,15 @@ static int brcmf_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *ndev,
 		err = brcmf_fil_iovar_int_get(ifp, "apsta", &apsta, NULL);
 		if (err < 0)
 			brcmf_err("wl apsta failed (%d)\n", err);
+		else
+			apsta_valid = true;
 
-		if (!apsta) {
+		if (apsta_valid && !apsta) {
 			err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_DOWN, 1);
 			if (err < 0)
 				bphy_err(drvr, "BRCMF_C_DOWN error %d\n", err);
+			else
+				fw_down = true;
 			err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_AP, 0);
 			if (err < 0)
 				bphy_err(drvr, "Set AP mode error %d\n", err);
@@ -6457,12 +6561,13 @@ static int brcmf_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *ndev,
 			brcmf_fil_iovar_int_set(ifp, "mbss", 0, NULL);
 		brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_REGULATORY,
 				      ifp->vif->is_11d);
-		/* Bring device back up so it can be used again */
-		err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_UP, 1);
-		if (err < 0)
-			bphy_err(drvr, "BRCMF_C_UP error %d\n", err);
+		if (fw_down) {
+			/* Bring device back up only when stop path forced it down. */
+			err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_UP, 1);
+			if (err < 0)
+				bphy_err(drvr, "BRCMF_C_UP error %d\n", err);
+		}
 
-		brcmf_vif_clear_mgmt_ies(ifp->vif);
 	} else {
 		bss_enable.bsscfgidx = cpu_to_le32(ifp->bsscfgidx);
 		bss_enable.enable = cpu_to_le32(WL_IOV_OP_BSSCFG_DISABLE);
@@ -6471,9 +6576,14 @@ static int brcmf_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *ndev,
 		if (err < 0)
 			bphy_err(drvr, "bss_enable config failed %d\n", err);
 	}
-	brcmf_set_mpc(ifp, 1);
+
+cleanup:
+	if (!keep_radio_ap_active) {
+		brcmf_set_mpc(ifp, 1);
+		brcmf_configure_arp_nd_offload(ifp, true);
+	}
+
 	clear_bit(BRCMF_VIF_STATUS_AP_CREATED, &ifp->vif->sme_state);
-	brcmf_configure_arp_nd_offload(ifp, true);
 	brcmf_net_setcarrier(ifp, false);
 
 	return err;
@@ -7629,6 +7739,7 @@ struct brcmf_cfg80211_vif *brcmf_alloc_vif(struct brcmf_cfg80211_info *cfg,
 	vif->wdev.iftype = type;
 
 	brcmf_init_prof(&vif->profile);
+
 	init_completion(&vif->mgmt_tx);
 	list_add_tail(&vif->list, &cfg->vif_list);
 	return vif;
