@@ -113,6 +113,8 @@ struct bcm_iov_buf {
  *	String parsing and calling corresponding function handler for a specific command
  *	given by user.
  *
+ * @IFX_VENDOR_SCMD_P2P_R2_CAP: Advertise P2P R2/P2P Pairing capability.
+ *
  * @IFX_VENDOR_SCMD_SSID_PROT: Vendor command to enable/disable SSID protection
  *
  * @IFX_VENDOR_SCMD_RRM_CAP: Vendor command to enable/disable RRM capabilities
@@ -154,7 +156,8 @@ enum ifx_nl80211_vendor_subcmds {
 	SCMD(SSID_PROT)		= 30,
 	SCMD(MCHAN_CONFIG)	= 31,
 	SCMD(RRM_CAP)		= 32,
-	SCMD(MAX)		= 33
+	SCMD(P2P_R2_CAP)	= 34,
+	SCMD(MAX)		= 35
 };
 
 /* enum ifx_vendor_evts - IFX nl80211 vendor events
