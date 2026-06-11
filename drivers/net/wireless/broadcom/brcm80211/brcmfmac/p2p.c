@@ -219,6 +219,34 @@ static bool brcmf_p2p_is_dpp_pub_action(void *frame, u32 frame_len)
 }
 
 /**
+ * brcmf_p2p_is_nan_sdf_pub_action() - true if NAN SDF public action.
+ *
+ * @frame: action frame data.
+ * @frame_len: length of action frame data.
+ *
+ * Determine if action frame is NAN SDF public vendor action type.
+ */
+static bool brcmf_p2p_is_nan_sdf_pub_action(void *frame, u32 frame_len)
+{
+	brcmf_p2p_pub_act_frame *pact_frm;
+
+	if (!frame)
+		return false;
+
+	pact_frm = (brcmf_p2p_pub_act_frame *)frame;
+	if (frame_len < DOT11_ACTION_HDR_LEN + TLV_OUI_LEN + 1)
+		return false;
+
+	if (pact_frm->category == WLAN_CATEGORY_PUBLIC &&
+	    pact_frm->action == WLAN_PUB_ACTION_VENDOR_SPECIFIC &&
+	    pact_frm->oui_type == BRCMF_WFA_OUI_TYPE_NAN_SDF &&
+	    memcmp(pact_frm->oui, WFA_OUI, TLV_OUI_LEN) == 0)
+		return true;
+
+	return false;
+}
+
+/**
  * brcmf_p2p_is_p2p_action() - true if p2p action type frame.
  *
  * @frame: action frame data.
@@ -371,6 +399,9 @@ static void brcmf_p2p_print_actframe(bool tx, void *frame, u32 frame_len)
 				  (tx) ? "TX" : "RX");
 			break;
 		}
+	} else if (brcmf_p2p_is_nan_sdf_pub_action(frame, frame_len)) {
+		brcmf_dbg(TRACE, "%s Public Action NAN SDF Frame\n",
+			  (tx) ? "TX" : "RX");
 	}
 }
 
@@ -1520,7 +1551,7 @@ int brcmf_p2p_notify_action_tx_complete(struct brcmf_if *ifp,
 static s32 brcmf_p2p_tx_action_frame(struct brcmf_p2p_info *p2p,
 				     struct brcmf_cfg80211_vif *vif,
 				     struct brcmf_fil_af_params_le *af_params,
-				     u8 band)
+				     u8 band, bool no_ack_ok)
 {
 	struct brcmf_pub *drvr = p2p->cfg->pub;
 	s32 err = 0;
@@ -1580,6 +1611,9 @@ static s32 brcmf_p2p_tx_action_frame(struct brcmf_p2p_info *p2p,
 
 	if (test_bit(BRCMF_P2P_STATUS_ACTION_TX_COMPLETED, &p2p->status)) {
 		brcmf_dbg(TRACE, "TX action frame operation is success\n");
+	} else if (no_ack_ok &&
+		   test_bit(BRCMF_P2P_STATUS_ACTION_TX_NOACK, &p2p->status)) {
+		brcmf_dbg(TRACE, "TX action frame operation completed without ACK\n");
 	} else {
 		err = -EIO;
 		brcmf_dbg(TRACE, "TX action frame operation has failed\n");
@@ -1704,6 +1738,7 @@ static bool brcmf_p2p_check_dwell_overflow(u32 requested_dwell,
 	}
 	return false;
 }
+
 /**
  * brcmf_p2p_send_action_frame() - send action frame .
  *
@@ -1732,6 +1767,8 @@ bool brcmf_p2p_send_action_frame(struct brcmf_cfg80211_info *cfg,
 	u8 action;
 	s32 tx_retry;
 	s32 extra_listen_time;
+	bool is_nan_sdf;
+	enum nl80211_band tx_band;
 	uint delta_ms;
 	unsigned long dwell_jiffies = 0;
 	bool dwell_overflow = false;
@@ -1739,13 +1776,22 @@ bool brcmf_p2p_send_action_frame(struct brcmf_cfg80211_info *cfg,
 	u32 requested_dwell = le32_to_cpu(af_params->dwell_time);
 	action_frame = &af_params->action_frame;
 	action_frame_len = le16_to_cpu(action_frame->len);
+	if (action_frame_len <= DOT11_ACTION_ACT_OFF) {
+		bphy_err(drvr, "invalid action frame length: %u\n",
+			 action_frame_len);
+		return false;
+	}
+	is_nan_sdf = brcmf_p2p_is_nan_sdf_pub_action(action_frame->data,
+						     action_frame_len);
 
 	brcmf_p2p_print_actframe(true, action_frame->data, action_frame_len);
 
-	/* Add the default dwell time. Dwell time to stay off-channel */
-	/* to wait for a response action frame after transmitting an  */
-	/* GO Negotiation action frame                                */
-	af_params->dwell_time = cpu_to_le32(P2P_AF_DWELL_TIME);
+	if (!is_nan_sdf) {
+		/* Add the default dwell time. Dwell time to stay off-channel */
+		/* to wait for a response action frame after transmitting an  */
+		/* GO Negotiation action frame                                */
+		af_params->dwell_time = cpu_to_le32(P2P_AF_DWELL_TIME);
+	}
 
 	category = action_frame->data[DOT11_ACTION_CAT_OFF];
 	action = action_frame->data[DOT11_ACTION_ACT_OFF];
@@ -1789,6 +1835,10 @@ bool brcmf_p2p_send_action_frame(struct brcmf_cfg80211_info *cfg,
 			bphy_err(drvr, "Unknown action type: %d\n", action);
 			goto exit;
 		}
+	} else if (is_nan_sdf) {
+		brcmf_dbg(TRACE, "NAN SDF action frame, dwell=%u, channel=%u\n",
+			  le32_to_cpu(af_params->dwell_time),
+			  le32_to_cpu(af_params->channel));
 	} else if (brcmf_p2p_is_p2p_action(action_frame->data,
 					   action_frame_len) ||
 		   brcmf_p2p_is_dpp_pub_action(action_frame->data,
@@ -1855,6 +1905,24 @@ bool brcmf_p2p_send_action_frame(struct brcmf_cfg80211_info *cfg,
 	dwell_jiffies = jiffies;
 	dwell_overflow = brcmf_p2p_check_dwell_overflow(requested_dwell,
 							dwell_jiffies);
+	if (peer_listen_chan)
+		tx_band = peer_listen_chan->band;
+	else if (le32_to_cpu(af_params->channel) > 14)
+		tx_band = NL80211_BAND_5GHZ;
+	else
+		tx_band = NL80211_BAND_2GHZ;
+
+	if (tx_band == NL80211_BAND_6GHZ) {
+		if (!brcmf_feat_is_6ghz_enabled(ifp)) {
+			bphy_err(drvr, "6GHz action frame is disabled\n");
+			goto exit;
+		}
+		if (drvr->wlc_ver.wlc_ver_major != BRCMF_AF_PARAM_V2_FW_MAJOR ||
+		    drvr->wlc_ver.wlc_ver_minor < BRCMF_AF_PARAM_V2_FW_MINOR) {
+			bphy_err(drvr, "6GHz action frame requires AF params v2\n");
+			goto exit;
+		}
+	}
 
 	tx_retry = 0;
 	while (!p2p->block_gon_req_tx &&
@@ -1863,8 +1931,11 @@ bool brcmf_p2p_send_action_frame(struct brcmf_cfg80211_info *cfg,
 		if (af_params->channel)
 			msleep(P2P_AF_RETRY_DELAY_TIME);
 
-		ack = !brcmf_p2p_tx_action_frame(p2p, vif, af_params, peer_listen_chan->band);
+		ack = !brcmf_p2p_tx_action_frame(p2p, vif, af_params,
+						 tx_band, is_nan_sdf);
 		tx_retry++;
+		if (is_nan_sdf)
+			break;
 		dwell_overflow = brcmf_p2p_check_dwell_overflow(requested_dwell,
 								dwell_jiffies);
 	}
@@ -1882,11 +1953,14 @@ exit:
 	 * not keep the dwell time, go to listen state again to get next action
 	 * response frame.
 	 */
-	ch.chspec = afx_hdl->my_listen_chan;
-	cfg->d11inf.decchspec(&ch);
 	if (ack && config_af_params.extra_listen && !p2p->block_gon_req_tx &&
 	    test_bit(BRCMF_P2P_STATUS_WAITING_NEXT_ACT_FRAME, &p2p->status) &&
-	    p2p->af_sent_channel == ch.control_ch_num) {
+	    afx_hdl->my_listen_chan) {
+		ch.chspec = afx_hdl->my_listen_chan;
+		cfg->d11inf.decchspec(&ch);
+		if (p2p->af_sent_channel != ch.control_ch_num)
+			goto skip_extra_listen;
+
 		delta_ms = jiffies_to_msecs(jiffies - p2p->af_tx_sent_jiffies);
 		if (le32_to_cpu(af_params->dwell_time) > delta_ms)
 			extra_listen_time = le32_to_cpu(af_params->dwell_time) -
@@ -1914,6 +1988,7 @@ exit:
 				  &p2p->status);
 		}
 	}
+skip_extra_listen:
 
 	if (p2p->block_gon_req_tx) {
 		/* if ack is true, supplicant will wait more time(100ms).
@@ -2551,4 +2626,3 @@ void brcmf_p2p_detach(struct brcmf_p2p_info *p2p)
 	/* just set it all to zero */
 	memset(p2p, 0, sizeof(*p2p));
 }
-
