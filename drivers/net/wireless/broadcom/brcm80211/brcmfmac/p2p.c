@@ -219,12 +219,12 @@ static bool brcmf_p2p_is_dpp_pub_action(void *frame, u32 frame_len)
 }
 
 /**
- * brcmf_p2p_is_nan_sdf_pub_action() - true if NAN SDF public action.
+ * brcmf_p2p_is_nan_sdf_pub_action() - true if NAN SDF public/PDPA action.
  *
  * @frame: action frame data.
  * @frame_len: length of action frame data.
  *
- * Determine if action frame is NAN SDF public vendor action type.
+ * Determine if action frame is NAN SDF public/protected dual vendor action type.
  */
 static bool brcmf_p2p_is_nan_sdf_pub_action(void *frame, u32 frame_len)
 {
@@ -237,7 +237,8 @@ static bool brcmf_p2p_is_nan_sdf_pub_action(void *frame, u32 frame_len)
 	if (frame_len < DOT11_ACTION_HDR_LEN + TLV_OUI_LEN + 1)
 		return false;
 
-	if (pact_frm->category == WLAN_CATEGORY_PUBLIC &&
+	if ((pact_frm->category == WLAN_CATEGORY_PUBLIC ||
+	     pact_frm->category == WLAN_CATEGORY_PROTECTED_DUAL_OF_ACTION) &&
 	    pact_frm->action == WLAN_PUB_ACTION_VENDOR_SPECIFIC &&
 	    pact_frm->oui_type == BRCMF_WFA_OUI_TYPE_NAN_SDF &&
 	    memcmp(pact_frm->oui, WFA_OUI, TLV_OUI_LEN) == 0)
@@ -1400,9 +1401,9 @@ int brcmf_p2p_notify_action_frame_rx(struct brcmf_if *ifp,
 	struct brcmf_p2p_info *p2p = &cfg->p2p;
 	struct afx_hdl *afx_hdl = &p2p->afx_hdl;
 	struct wireless_dev *wdev;
-	u32 mgmt_frame_len = e->datalen - sizeof(struct brcmf_rx_mgmt_data);
 	struct brcmf_rx_mgmt_data *rxframe = (struct brcmf_rx_mgmt_data *)data;
-	u8 *frame = (u8 *)(rxframe + 1);
+	u32 mgmt_frame_len;
+	u8 *frame;
 	brcmf_p2p_pub_act_frame *act_frm;
 	brcmf_p2psd_gas_pub_act_frame *sd_act_frm;
 	struct brcmu_chan ch;
@@ -1416,6 +1417,9 @@ int brcmf_p2p_notify_action_frame_rx(struct brcmf_if *ifp,
 		return 0;
 	}
 
+	mgmt_frame_len = e->datalen - sizeof(*rxframe);
+	frame = (u8 *)(rxframe + 1);
+
 	ch.chspec = be16_to_cpu(rxframe->chanspec);
 	cfg->d11inf.decchspec(&ch);
 	/* Check if wpa_supplicant has registered for this frame */
@@ -1425,6 +1429,8 @@ int brcmf_p2p_notify_action_frame_rx(struct brcmf_if *ifp,
 		return 0;
 
 	brcmf_p2p_print_actframe(false, frame, mgmt_frame_len);
+	if (brcmf_p2p_is_nan_sdf_pub_action(frame, mgmt_frame_len))
+		brcmf_dbg(TRACE, "NANUSD-5.1.34-36 RX-002: BRCMFMAC forwarding NAN SDF action frame to cfg80211_rx_mgmt\n");
 
 	action = P2P_PAF_SUBTYPE_INVALID;
 	if (brcmf_p2p_is_pub_action(frame, mgmt_frame_len)) {
