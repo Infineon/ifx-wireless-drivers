@@ -6,6 +6,8 @@
 #ifndef BRCMFMAC_CFG80211_H
 #define BRCMFMAC_CFG80211_H
 
+#include <linux/atomic.h>
+
 /* for brcmu_d11inf */
 #include <brcmu_d11.h>
 
@@ -461,6 +463,7 @@ struct drv_config_pfn_params {
  * @vif_list: linked list of vif instances.
  * @vif_cnt: number of vif instances.
  * @vif_event: vif event signalling.
+ * @mgmt_tx_cookie: management frame tx cookie counter.
  * @wowl: wowl related information.
  * @pno: information of pno module.
  */
@@ -491,6 +494,7 @@ struct brcmf_cfg80211_info {
 	struct cqm_rssi_info cqm_info;
 	struct list_head vif_list;
 	struct brcmf_cfg80211_vif_event vif_event;
+	atomic64_t mgmt_tx_cookie;
 	struct completion vif_disabled;
 	struct brcmu_d11inf d11inf;
 	struct brcmf_assoclist_le assoclist;
