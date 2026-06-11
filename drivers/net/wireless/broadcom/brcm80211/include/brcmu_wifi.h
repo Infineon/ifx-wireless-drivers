@@ -254,6 +254,7 @@ static inline bool ac_bitmap_tst(u8 bitmap, int prec)
 
 #define WFA_OUI			"\x50\x6F\x9A"	/* WFA OUI */
 #define DPP_VER			0x1A	/* WFA DPP v1.0 */
+#define BRCMF_WFA_OUI_TYPE_NAN_SDF	0x13	/* WFA NAN SDF */
 
 #define DOT11_DEFAULT_RTS_LEN		2347
 #define DOT11_DEFAULT_FRAG_LEN		2346
