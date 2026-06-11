@@ -98,6 +98,16 @@
 #define BRCMF_ND_INFO_TIMEOUT		msecs_to_jiffies(2000)
 
 
+static u64 brcmf_cfg80211_next_mgmt_tx_cookie(struct brcmf_cfg80211_info *cfg)
+{
+	u64 cookie = atomic64_inc_return(&cfg->mgmt_tx_cookie);
+
+	if (unlikely(!cookie))
+		cookie = atomic64_inc_return(&cfg->mgmt_tx_cookie);
+
+	return cookie;
+}
+
 /* Dump obss definitions */
 #define ACS_MSRMNT_DELAY		80
 #define CHAN_NOISE_DUMMY		(-80)
@@ -6926,8 +6936,11 @@ brcmf_cfg80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 	s32 ie_len;
 	struct brcmf_fil_action_frame_le *action_frame;
 	struct brcmf_fil_af_params_le *af_params;
-	bool ack;
+	bool ack = false;
 	__le32 hw_ch;
+	s32 chan_nr;
+	u32 freq;
+	struct ieee80211_channel *tx_channel = chan;
 
 	brcmf_dbg(TRACE, "Enter\n");
 
@@ -6979,6 +6992,7 @@ brcmf_cfg80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 		}
 		action_frame = &af_params->action_frame;
 		/* Add the packet Id */
+		*cookie = brcmf_cfg80211_next_mgmt_tx_cookie(cfg);
 		action_frame->packet_id = cpu_to_le32(*cookie);
 		/* Add BSSID */
 		memcpy(&action_frame->da[0], &mgmt->da[0], ETH_ALEN);
@@ -6999,6 +7013,12 @@ brcmf_cfg80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 					 "unable to get current hw channel\n");
 				goto free;
 			}
+			chan_nr = le32_to_cpu(hw_ch);
+			freq = ieee80211_channel_to_frequency(chan_nr,
+							      chan_nr <= 14 ?
+							      NL80211_BAND_2GHZ :
+							      NL80211_BAND_5GHZ);
+			tx_channel = ieee80211_get_channel(wiphy, freq);
 		}
 		af_params->channel = hw_ch;
 
@@ -7014,16 +7034,29 @@ brcmf_cfg80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 		if (iftype == NL80211_IFTYPE_P2P_GO ||
 		    iftype == NL80211_IFTYPE_P2P_CLIENT ||
 		    iftype == NL80211_IFTYPE_P2P_DEVICE) {
-			ack = brcmf_p2p_send_action_frame(vif->ifp, af_params, chan);
+			ack = brcmf_p2p_send_action_frame(vif->ifp, af_params,
+							  tx_channel);
 			cfg80211_mgmt_tx_status(wdev, *cookie, buf, len, ack,
 						GFP_KERNEL);
 		} else {
 			ack = brcmf_send_action_frame(cfg,
 						      cfg_to_ndev(cfg),
-						      af_params, vif, chan);
+						      af_params, vif,
+						      tx_channel);
 			cfg80211_mgmt_tx_status(wdev, *cookie,
 						buf, len, ack,
 						GFP_KERNEL);
+		}
+		if (params->wait && tx_channel) {
+			brcmf_dbg(TRACE,
+				  "Action frame wait expired, cookie=%llu, freq=%u\n",
+				  *cookie, tx_channel->center_freq);
+			cfg80211_tx_mgmt_expired(wdev, *cookie, tx_channel,
+						 GFP_KERNEL);
+		} else if (params->wait) {
+			brcmf_dbg(TRACE,
+				  "Action frame wait expiry skipped, cookie=%llu, channel=%d\n",
+				  *cookie, le32_to_cpu(af_params->channel));
 		}
 free:
 		kfree(af_params);
@@ -10922,6 +10955,7 @@ struct brcmf_cfg80211_info *brcmf_cfg80211_attach(struct brcmf_pub *drvr,
 	cfg->pm_state = BRCMF_CFG80211_PM_STATE_RESUMED;
 	cfg->num_softap = 0;
 	cfg->mchan_conf = BRCMF_MCHAN_CONF_DEFAULT;
+	atomic64_set(&cfg->mgmt_tx_cookie, 0);
 	init_vif_event(&cfg->vif_event);
 	INIT_LIST_HEAD(&cfg->vif_list);
 
