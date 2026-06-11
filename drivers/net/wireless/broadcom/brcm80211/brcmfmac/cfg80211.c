@@ -6,6 +6,7 @@
 /* Toplevel file. Relies on dhd_linux.c to send commands to the dongle. */
 
 #include <linux/kernel.h>
+#include <linux/unaligned.h>
 #include <linux/etherdevice.h>
 #include <linux/module.h>
 #include <linux/vmalloc.h>
@@ -100,6 +101,12 @@
 
 #define MGMT_AUTH_FRAME_DWELL_TIME	4000
 #define MGMT_AUTH_FRAME_WAIT_TIME	(MGMT_AUTH_FRAME_DWELL_TIME + 100)
+#define BRCMF_WLAN_AUTH_PASN		7
+#define BRCMF_WLAN_AUTH_PASN_AUTH2	2
+#define BRCMF_AUTH_FRAME_LEN		offsetof(struct ieee80211_mgmt, \
+						 u.auth.variable)
+#define BRCMF_AUTH_BODY_LEN		(BRCMF_AUTH_FRAME_LEN - \
+					 offsetof(struct ieee80211_mgmt, u))
 
 static u64 brcmf_cfg80211_next_mgmt_tx_cookie(struct brcmf_cfg80211_info *cfg)
 {
@@ -7051,6 +7058,18 @@ brcmf_cfg80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 		}
 		kfree(af_params);
 	} else if (ieee80211_is_auth(mgmt->frame_control)) {
+		u16 auth_alg;
+		u16 auth_transaction;
+
+		if (len < offsetof(struct ieee80211_mgmt, u.auth.variable)) {
+			bphy_err(drvr, "Auth frame too short: len=%zu\n", len);
+			err = -EINVAL;
+			goto exit;
+		}
+
+		auth_alg = le16_to_cpu(mgmt->u.auth.auth_alg);
+		auth_transaction = le16_to_cpu(mgmt->u.auth.auth_transaction);
+
 		reinit_completion(&vif->mgmt_tx);
 		clear_bit(BRCMF_MGMT_TX_ACK, &vif->mgmt_tx_status);
 		clear_bit(BRCMF_MGMT_TX_NOACK, &vif->mgmt_tx_status);
@@ -7091,6 +7110,12 @@ brcmf_cfg80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 			  le16_to_cpu(mf_params->frame_control),
 			  le16_to_cpu(mf_params->len),
 			  le32_to_cpu(mf_params->channel));
+		if (auth_alg == BRCMF_WLAN_AUTH_PASN)
+			brcmf_dbg(TRACE,
+				  "P2PR2-PASN TX: auth_seq=%u iftype=%d da=%pM bssid=%pM len=%zu channel=%d\n",
+				  auth_transaction, wdev->iftype, mgmt->da,
+				  mgmt->bssid, len,
+				  le32_to_cpu(mf_params->channel));
 
 		vif->mgmt_tx_id = le32_to_cpu(mf_params->packet_id);
 		set_bit(BRCMF_MGMT_TX_SEND_FRAME, &vif->mgmt_tx_status);
@@ -7113,6 +7138,10 @@ brcmf_cfg80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 			bphy_err(drvr, "TX Auth frame operation is failed: status=%ld)\n",
 				 vif->mgmt_tx_status);
 		}
+		if (auth_alg == BRCMF_WLAN_AUTH_PASN)
+			brcmf_dbg(TRACE,
+				  "P2PR2-PASN TX status: cookie=%llu ack=%d status=%ld\n",
+				  *cookie, ack, vif->mgmt_tx_status);
 
 tx_status:
 		cfg80211_mgmt_tx_status(wdev, *cookie, buf, len, ack,
@@ -8857,12 +8886,16 @@ brcmf_notify_auth_frame_rx(struct brcmf_if *ifp,
 	struct brcmf_pub *drvr = ifp->drvr;
 	struct brcmf_cfg80211_info *cfg = drvr->config;
 	struct wireless_dev *wdev;
-	u32 mgmt_frame_len = e->datalen - sizeof(struct brcmf_rx_mgmt_data);
+	u32 payload_len, mgmt_frame_len;
 	struct brcmf_rx_mgmt_data *rxframe = (struct brcmf_rx_mgmt_data *)data;
 	u8 *frame = (u8 *)(rxframe + 1);
 	struct brcmu_chan ch;
 	struct ieee80211_mgmt *mgmt_frame;
+	const struct ieee80211_mgmt *rx_mgmt_frame;
+	bool has_full_auth_frame;
+	u16 auth_alg, auth_transaction;
 	s32 freq;
+	s32 err;
 
 	brcmf_dbg(INFO, "Enter: event %s (%d) received\n",
 		  brcmf_fweh_event_name(e->event_code), e->event_code);
@@ -8872,29 +8905,87 @@ brcmf_notify_auth_frame_rx(struct brcmf_if *ifp,
 			 brcmf_fweh_event_name(e->event_code), e->event_code);
 		return -EINVAL;
 	}
+	payload_len = e->datalen - sizeof(*rxframe);
+	if (payload_len < BRCMF_AUTH_BODY_LEN) {
+		bphy_err(drvr, "Event %s (%d) Auth frame too small. Ignore\n",
+			 brcmf_fweh_event_name(e->event_code), e->event_code);
+		return -EINVAL;
+	}
 
 	wdev = &ifp->vif->wdev;
 	WARN_ON(!wdev);
 
 	ch.chspec = be16_to_cpu(rxframe->chanspec);
 	cfg->d11inf.decchspec(&ch);
+	freq = ieee80211_channel_to_frequency(ch.control_ch_num,
+					      BRCMU_CHAN_BAND_TO_NL80211(ch.band));
 
-	mgmt_frame = kzalloc(mgmt_frame_len, GFP_KERNEL);
+	rx_mgmt_frame = (const struct ieee80211_mgmt *)frame;
+	has_full_auth_frame = payload_len >= BRCMF_AUTH_FRAME_LEN &&
+		ieee80211_is_auth(rx_mgmt_frame->frame_control);
+	if (has_full_auth_frame) {
+		auth_alg = le16_to_cpu(rx_mgmt_frame->u.auth.auth_alg);
+		auth_transaction =
+			le16_to_cpu(rx_mgmt_frame->u.auth.auth_transaction);
+	} else {
+		auth_alg = get_unaligned_le16(frame);
+		auth_transaction = get_unaligned_le16(frame + sizeof(__le16));
+	}
+
+	if (auth_alg == BRCMF_WLAN_AUTH_PASN) {
+		if (has_full_auth_frame) {
+			mgmt_frame_len = payload_len;
+			mgmt_frame = kmemdup(frame, mgmt_frame_len, GFP_KERNEL);
+		} else {
+			mgmt_frame_len = payload_len +
+				offsetof(struct ieee80211_mgmt, u);
+			mgmt_frame = kzalloc(mgmt_frame_len, GFP_KERNEL);
+			if (mgmt_frame) {
+				mgmt_frame->frame_control =
+					cpu_to_le16(IEEE80211_STYPE_AUTH);
+				memcpy(mgmt_frame->da, wdev->address, ETH_ALEN);
+				memcpy(mgmt_frame->sa, e->addr, ETH_ALEN);
+				if (auth_transaction == BRCMF_WLAN_AUTH_PASN_AUTH2)
+					memcpy(mgmt_frame->bssid, e->addr,
+					       ETH_ALEN);
+				else
+					memcpy(mgmt_frame->bssid, wdev->address,
+					       ETH_ALEN);
+				unsafe_memcpy(&mgmt_frame->u, frame,
+					      payload_len,
+					      /* alloc enough buf*/);
+			}
+		}
+		if (!mgmt_frame)
+			return -ENOMEM;
+
+		brcmf_dbg(TRACE,
+			  "P2PR2-PASN RX: auth_seq=%u freq=%d da=%pM sa=%pM bssid=%pM len=%u%s\n",
+			  auth_transaction, freq, mgmt_frame->da,
+			  mgmt_frame->sa, mgmt_frame->bssid, mgmt_frame_len,
+			  has_full_auth_frame ? "" : " reconstructed");
+
+		cfg80211_rx_mgmt(wdev, freq, 0, (u8 *)mgmt_frame,
+				 mgmt_frame_len, 0);
+		kfree(mgmt_frame);
+		return 0;
+	}
+
+	if (!has_full_auth_frame) {
+		bphy_err(drvr, "Event %s (%d) Auth frame header missing. Ignore\n",
+			 brcmf_fweh_event_name(e->event_code), e->event_code);
+		return -EINVAL;
+	}
+
+	mgmt_frame_len = payload_len;
+	mgmt_frame = kmemdup(frame, mgmt_frame_len, GFP_KERNEL);
 	if (!mgmt_frame)
 		return -ENOMEM;
 
-	mgmt_frame->frame_control = cpu_to_le16(IEEE80211_STYPE_AUTH);
-	memcpy(mgmt_frame->da, ifp->mac_addr, ETH_ALEN);
-	memcpy(mgmt_frame->sa, e->addr, ETH_ALEN);
-	brcmf_fil_cmd_data_get(ifp, BRCMF_C_GET_BSSID, mgmt_frame->bssid,
-			       ETH_ALEN);
-	frame += offsetof(struct ieee80211_mgmt, u);
-	unsafe_memcpy(&mgmt_frame->u, frame,
-	       mgmt_frame_len - offsetof(struct ieee80211_mgmt, u),
-		   /* alloc enough buf*/);
-
-	freq = ieee80211_channel_to_frequency(ch.control_ch_num,
-			BRCMU_CHAN_BAND_TO_NL80211(ch.band));
+	err = brcmf_fil_cmd_data_get(ifp, BRCMF_C_GET_BSSID,
+				     mgmt_frame->bssid, ETH_ALEN);
+	if (err)
+		bphy_err(drvr, "failed to get bssid: %d\n", err);
 
 	cfg80211_rx_mgmt(wdev, freq, 0, (u8 *)mgmt_frame, mgmt_frame_len,
 			 NL80211_RXMGMT_FLAG_EXTERNAL_AUTH);
@@ -10163,6 +10254,7 @@ brcmf_txrx_stypes[NUM_NL80211_IFTYPES] = {
 	[NL80211_IFTYPE_P2P_CLIENT] = {
 		.tx = 0xffff,
 		.rx = BIT(IEEE80211_STYPE_ACTION >> 4) |
+		      BIT(IEEE80211_STYPE_AUTH >> 4) |
 		      BIT(IEEE80211_STYPE_PROBE_REQ >> 4)
 	},
 	[NL80211_IFTYPE_P2P_GO] = {
@@ -10178,6 +10270,7 @@ brcmf_txrx_stypes[NUM_NL80211_IFTYPES] = {
 	[NL80211_IFTYPE_P2P_DEVICE] = {
 		.tx = 0xffff,
 		.rx = BIT(IEEE80211_STYPE_ACTION >> 4) |
+		      BIT(IEEE80211_STYPE_AUTH >> 4) |
 		      BIT(IEEE80211_STYPE_PROBE_REQ >> 4)
 	},
 	[NL80211_IFTYPE_AP] = {

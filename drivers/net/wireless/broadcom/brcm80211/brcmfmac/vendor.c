@@ -172,6 +172,30 @@ static int brcmf_cfg80211_vndr_cmds_frameburst(struct wiphy *wiphy,
 	return ret;
 }
 
+static int brcmf_cfg80211_vndr_cmds_p2p_r2_cap(struct wiphy *wiphy,
+					       struct wireless_dev *wdev,
+					       const void *data, int len)
+{
+	struct sk_buff *reply;
+	s32 cap;
+	int ret;
+
+	cap = !!((wiphy->interface_modes & BIT(NL80211_IFTYPE_P2P_DEVICE)) &&
+		 (wiphy->interface_modes & BIT(NL80211_IFTYPE_P2P_CLIENT)) &&
+		 (wiphy->interface_modes & BIT(NL80211_IFTYPE_P2P_GO)));
+
+	reply = cfg80211_vendor_cmd_alloc_reply_skb(wiphy, sizeof(cap));
+	if (!reply)
+		return -ENOMEM;
+
+	nla_put_nohdr(reply, sizeof(cap), &cap);
+	ret = cfg80211_vendor_cmd_reply(reply);
+	if (ret)
+		brcmf_err("P2P_R2_CAP command failed: %d\n", ret);
+
+	return ret;
+}
+
 s32
 brcmf_wiphy_phy_temp_evt_handler(struct brcmf_if *ifp,
 				 const struct brcmf_event_msg *e, void *data)
@@ -392,6 +416,12 @@ const struct wiphy_vendor_command brcmf_vendor_cmds[] = {
 				WIPHY_VENDOR_CMD_NEED_NETDEV),
 			VENDOR_CMD_RAW_DATA,
 			ifx_cfg80211_vndr_cmds_hwcaps),
+	},
+	{
+		IFX_SUBCMD(P2P_R2_CAP,
+			   WIPHY_VENDOR_CMD_NEED_WDEV,
+			   VENDOR_CMD_RAW_DATA,
+			   brcmf_cfg80211_vndr_cmds_p2p_r2_cap),
 	},
 	{
 		IFX_SUBCMD(WNM_WL_CAP,
