@@ -57,6 +57,8 @@
 #define WPA_CIPHER_TKIP			2	/* TKIP: default for WPA */
 #define WPA_CIPHER_AES_CCM		4	/* AES (CCM) */
 #define WPA_CIPHER_WEP_104		5	/* WEP (104-bit) */
+#define WPA_CIPHER_AES_GCM		8	/* AES (GCM) */
+#define WPA_CIPHER_AES_GCM256		9	/* AES (GCM256) */
 
 #define RSN_AKM_NONE			0	/* None (IBSS) */
 #define RSN_AKM_UNSPECIFIED		1	/* Over 802.1x */
@@ -65,6 +67,7 @@
 #define RSN_AKM_SHA256_PSK		6	/* SHA256, Pre-shared Key */
 #define RSN_AKM_SAE			8	/* SAE */
 #define RSN_AKM_OWE			18	/* OWE */
+#define RSN_AKM_PASN			21	/* PASN */
 #define RSN_CAP_LEN			2	/* Length of RSN capabilities */
 #define RSN_CAP_PTK_REPLAY_CNTR_MASK	(BIT(2) | BIT(3))
 #define RSN_CAP_MFPR_MASK		BIT(6)
@@ -5443,6 +5446,8 @@ brcmf_configure_wpaie(struct brcmf_if *ifp,
 		gval = TKIP_ENABLED;
 		break;
 	case WPA_CIPHER_AES_CCM:
+	case WPA_CIPHER_AES_GCM:
+	case WPA_CIPHER_AES_GCM256:
 		gval = AES_ENABLED;
 		break;
 	default:
@@ -5479,6 +5484,8 @@ brcmf_configure_wpaie(struct brcmf_if *ifp,
 			pval |= TKIP_ENABLED;
 			break;
 		case WPA_CIPHER_AES_CCM:
+		case WPA_CIPHER_AES_GCM:
+		case WPA_CIPHER_AES_GCM256:
 			pval |= AES_ENABLED;
 			break;
 		default:
@@ -5532,6 +5539,10 @@ brcmf_configure_wpaie(struct brcmf_if *ifp,
 			case RSN_AKM_OWE:
 				brcmf_dbg(TRACE, "RSN_AKM_OWE\n");
 				wpa_auth |= WPA3_AUTH_OWE;
+				break;
+			case RSN_AKM_PASN:
+				brcmf_dbg(TRACE, "RSN_AKM_PASN\n");
+				wpa_auth |= WPA3_AUTH_PASN;
 				break;
 			default:
 				bphy_err(drvr, "Invalid key mgmt info\n");
