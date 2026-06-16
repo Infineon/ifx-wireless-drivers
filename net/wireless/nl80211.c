@@ -13553,9 +13553,14 @@ static int nl80211_flush_pmksa(struct sk_buff *skb, struct genl_info *info)
 {
 	struct cfg80211_registered_device *rdev = info->user_ptr[0];
 	struct net_device *dev = info->user_ptr[1];
+	enum nl80211_iftype iftype = dev->ieee80211_ptr->iftype;
+	bool ap_pmksa = wiphy_ext_feature_isset(&rdev->wiphy,
+						NL80211_EXT_FEATURE_AP_PMKSA_CACHING);
 
-	if (dev->ieee80211_ptr->iftype != NL80211_IFTYPE_STATION &&
-	    dev->ieee80211_ptr->iftype != NL80211_IFTYPE_P2P_CLIENT)
+	if (iftype != NL80211_IFTYPE_STATION &&
+	    iftype != NL80211_IFTYPE_P2P_CLIENT &&
+	    !((iftype == NL80211_IFTYPE_AP ||
+	       iftype == NL80211_IFTYPE_P2P_GO) && ap_pmksa))
 		return -EOPNOTSUPP;
 
 	if (!rdev->ops->flush_pmksa)
