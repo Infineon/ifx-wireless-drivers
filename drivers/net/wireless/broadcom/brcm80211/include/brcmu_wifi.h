@@ -245,6 +245,7 @@ static inline bool ac_bitmap_tst(u8 bitmap, int prec)
 #define WPA3_AUTH_OWE		0x100000 /* OWE */
 #define WFA_AUTH_DPP		0x200000 /* WFA DPP AUTH */
 #define WPA3_AUTH_1X_SUITE_B_SHA384	0x400000 /* Suite B-192 SHA384 */
+#define WPA3_AUTH_PASN		0x10000000 /* PASN */
 
 /* WPA3 1x with SHA256 key derivation.
  * Shares the same value as WPA2_AUTH_1X_SHA256 since the value of
