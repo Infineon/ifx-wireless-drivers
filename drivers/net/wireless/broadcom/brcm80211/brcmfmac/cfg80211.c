@@ -56,7 +56,6 @@
 #define WPA_CIPHER_TKIP			2	/* TKIP: default for WPA */
 #define WPA_CIPHER_AES_CCM		4	/* AES (CCM) */
 #define WPA_CIPHER_WEP_104		5	/* WEP (104-bit) */
-#define WPA_CIPHER_AES_GCM		8	/* AES (GCM) */
 #define WPA_CIPHER_AES_GCM256		9	/* AES (GCM256) */
 
 #define RSN_AKM_NONE			0	/* None (IBSS) */
@@ -5354,8 +5353,14 @@ brcmf_configure_wpaie(struct brcmf_if *ifp,
 		gval = TKIP_ENABLED;
 		break;
 	case WPA_CIPHER_AES_CCM:
-	case WPA_CIPHER_AES_GCM:
+		gval = AES_ENABLED;
+		break;
 	case WPA_CIPHER_AES_GCM256:
+		if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
+			err = -EOPNOTSUPP;
+			bphy_err(drvr, "GCMP-256 is not supported\n");
+			goto exit;
+		}
 		gval = AES_ENABLED;
 		break;
 	default:
@@ -5392,8 +5397,14 @@ brcmf_configure_wpaie(struct brcmf_if *ifp,
 			pval |= TKIP_ENABLED;
 			break;
 		case WPA_CIPHER_AES_CCM:
-		case WPA_CIPHER_AES_GCM:
+			pval |= AES_ENABLED;
+			break;
 		case WPA_CIPHER_AES_GCM256:
+			if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
+				err = -EOPNOTSUPP;
+				bphy_err(drvr, "GCMP-256 is not supported\n");
+				goto exit;
+			}
 			pval |= AES_ENABLED;
 			break;
 		default:
