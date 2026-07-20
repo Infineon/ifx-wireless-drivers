@@ -3850,7 +3850,10 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev,
 	struct brcmf_pub *drvr = cfg->pub;
 	struct brcmf_scb_val_le scb_val;
 	s32 err = 0;
-	struct brcmf_sta_info_le sta_info_le;
+	union {
+		u8 buf[sizeof(struct brcmf_sta_info_le)];
+		struct brcmf_sta_info_le sta_info_le;
+	} sta_info;
 	u32 sta_flags;
 	u32 is_tdls_peer;
 	s32 total_rssi_avg = 0;
@@ -3866,25 +3869,25 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev,
 	if (brcmf_is_ibssmode(ifp->vif))
 		return brcmf_cfg80211_get_station_ibss(ifp, sinfo, mac);
 
-	memset(&sta_info_le, 0, sizeof(sta_info_le));
-	memcpy(&sta_info_le, mac, ETH_ALEN);
+	memset(&sta_info, 0, sizeof(sta_info));
+	memcpy(sta_info.buf, mac, ETH_ALEN);
 	err = brcmf_fil_iovar_data_get(ifp, "tdls_sta_info",
-				       &sta_info_le,
-				       sizeof(sta_info_le), NULL);
+				       sta_info.buf,
+				       sizeof(sta_info.buf), NULL);
 	is_tdls_peer = !err;
 	if (err) {
 		err = brcmf_fil_iovar_data_get(ifp, "sta_info",
-					       &sta_info_le,
-					       sizeof(sta_info_le), NULL);
+					       sta_info.buf,
+					       sizeof(sta_info.buf), NULL);
 		if (err < 0) {
 			bphy_err(drvr, "GET STA INFO failed, %d\n", err);
 			goto done;
 		}
 	}
-	brcmf_dbg(TRACE, "version %d\n", le16_to_cpu(sta_info_le.ver));
+	brcmf_dbg(TRACE, "version %d\n", le16_to_cpu(sta_info.sta_info_le.ver));
 	sinfo->filled = BIT_ULL(NL80211_STA_INFO_INACTIVE_TIME);
-	sinfo->inactive_time = le32_to_cpu(sta_info_le.idle) * 1000;
-	sta_flags = le32_to_cpu(sta_info_le.flags);
+	sinfo->inactive_time = le32_to_cpu(sta_info.sta_info_le.idle) * 1000;
+	sta_flags = le32_to_cpu(sta_info.sta_info_le.flags);
 	brcmf_convert_sta_flags(sta_flags, sinfo);
 	sinfo->sta_flags.mask |= BIT(NL80211_STA_FLAG_TDLS_PEER);
 	if (is_tdls_peer)
@@ -3893,45 +3896,45 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev,
 		sinfo->sta_flags.set &= ~BIT(NL80211_STA_FLAG_TDLS_PEER);
 	if (sta_flags & BRCMF_STA_ASSOC) {
 		sinfo->filled |= BIT_ULL(NL80211_STA_INFO_CONNECTED_TIME);
-		sinfo->connected_time = le32_to_cpu(sta_info_le.in);
+		sinfo->connected_time = le32_to_cpu(sta_info.sta_info_le.in);
 		brcmf_fill_bss_param(ifp, sinfo);
 	}
 	if (sta_flags & BRCMF_STA_SCBSTATS) {
 		sinfo->filled |= BIT_ULL(NL80211_STA_INFO_TX_FAILED);
-		sinfo->tx_failed = le32_to_cpu(sta_info_le.tx_failures);
+		sinfo->tx_failed = le32_to_cpu(sta_info.sta_info_le.tx_failures);
 		sinfo->filled |= BIT_ULL(NL80211_STA_INFO_TX_PACKETS);
-		sinfo->tx_packets = le32_to_cpu(sta_info_le.tx_pkts);
-		sinfo->tx_packets += le32_to_cpu(sta_info_le.tx_mcast_pkts);
+		sinfo->tx_packets = le32_to_cpu(sta_info.sta_info_le.tx_pkts);
+		sinfo->tx_packets += le32_to_cpu(sta_info.sta_info_le.tx_mcast_pkts);
 		sinfo->filled |= BIT_ULL(NL80211_STA_INFO_RX_PACKETS);
-		sinfo->rx_packets = le32_to_cpu(sta_info_le.rx_ucast_pkts);
-		sinfo->rx_packets += le32_to_cpu(sta_info_le.rx_mcast_pkts);
+		sinfo->rx_packets = le32_to_cpu(sta_info.sta_info_le.rx_ucast_pkts);
+		sinfo->rx_packets += le32_to_cpu(sta_info.sta_info_le.rx_mcast_pkts);
 		if (sinfo->tx_packets) {
 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_TX_BITRATE);
 			sinfo->txrate.legacy =
-				le32_to_cpu(sta_info_le.tx_rate) / 100;
+				le32_to_cpu(sta_info.sta_info_le.tx_rate) / 100;
 		}
 		if (sinfo->rx_packets) {
 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_RX_BITRATE);
 			sinfo->rxrate.legacy =
-				le32_to_cpu(sta_info_le.rx_rate) / 100;
+				le32_to_cpu(sta_info.sta_info_le.rx_rate) / 100;
 		}
-		if (le16_to_cpu(sta_info_le.ver) >= 4) {
+		if (le16_to_cpu(sta_info.sta_info_le.ver) >= 4) {
 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_TX_BYTES);
-			sinfo->tx_bytes = le64_to_cpu(sta_info_le.tx_tot_bytes);
+			sinfo->tx_bytes = le64_to_cpu(sta_info.sta_info_le.tx_tot_bytes);
 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_RX_BYTES);
-			sinfo->rx_bytes = le64_to_cpu(sta_info_le.rx_tot_bytes);
+			sinfo->rx_bytes = le64_to_cpu(sta_info.sta_info_le.rx_tot_bytes);
 		}
 		for (i = 0; i < BRCMF_ANT_MAX; i++) {
-			if (sta_info_le.rssi[i] == 0 ||
-			    sta_info_le.rx_lastpkt_rssi[i] == 0)
+			if (sta_info.sta_info_le.rssi[i] == 0 ||
+			    sta_info.sta_info_le.rx_lastpkt_rssi[i] == 0)
 				continue;
 			sinfo->chains |= BIT(count_rssi);
 			sinfo->chain_signal[count_rssi] =
-				sta_info_le.rx_lastpkt_rssi[i];
+				sta_info.sta_info_le.rx_lastpkt_rssi[i];
 			sinfo->chain_signal_avg[count_rssi] =
-				sta_info_le.rssi[i];
-			total_rssi += sta_info_le.rx_lastpkt_rssi[i];
-			total_rssi_avg += sta_info_le.rssi[i];
+				sta_info.sta_info_le.rssi[i];
+			total_rssi += sta_info.sta_info_le.rx_lastpkt_rssi[i];
+			total_rssi_avg += sta_info.sta_info_le.rssi[i];
 			count_rssi++;
 		}
 		if (count_rssi) {
