@@ -1309,6 +1309,9 @@ static void brcmf_del_if(struct brcmf_pub *drvr, s32 bsscfgidx,
 		  ifp->ifidx);
 	ifidx = ifp->ifidx;
 
+	if (ifp->isap)
+		brcmf_ipmap_cleanup(ifp);
+
 	/* Stop the aperiodic TWT Session cleanup activity */
 	if (timer_pending(&ifp->twt_evt_timeout))
 		del_timer_sync(&ifp->twt_evt_timeout);
@@ -2302,6 +2305,9 @@ brcmf_del_sta(struct brcmf_if *ifp, const u8 *ea)
 	}
 
 	BRCMF_IF_STA_LIST_UNLOCK(ifp, flags);
+
+	if (ifp->isap)
+		brcmf_ipmap_del_by_mac(ifp, ea);
 }
 
 /** Add STA if it doesn't exist. Not reentrant. */
