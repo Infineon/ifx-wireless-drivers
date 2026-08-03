@@ -1252,6 +1252,13 @@ brcmf_msgbuf_process_rx_complete(struct brcmf_msgbuf *msgbuf, void *buf,
 		skb_set_network_header(skb, sizeof(struct ethhdr));
 		skb->protocol = eh->h_proto;
 		skb->priority = cfg80211_classify8021d(skb, NULL);
+
+		if (brcmf_ap_isolation_rx(msgbuf->drvr, ifp, eh, skb->data,
+					  skb->len)) {
+			brcmu_pkt_buf_free_skb(skb);
+			return;
+		}
+
 		if (is_unicast_ether_addr(eh->h_dest)) {
 			if (brcmf_find_sta(ifp, eh->h_dest)) {
 				 /* determine the priority */
