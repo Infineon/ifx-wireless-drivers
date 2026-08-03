@@ -1281,6 +1281,14 @@ brcmf_msgbuf_process_rx_complete(struct brcmf_msgbuf *msgbuf, void *buf,
 				brcmf_err("Unable to do skb copy\n");
 			}
 		}
+	} else if (!ifp->isap) {
+		/* STA mode: GTK abuse attack check (CVE AirSnitch mitigation) */
+		eh = (struct ethhdr *)(skb->data);
+		if (brcmf_ap_isolation_rx(msgbuf->drvr, ifp, eh, skb->data,
+					  skb->len)) {
+			brcmu_pkt_buf_free_skb(skb);
+			return;
+		}
 	}
 	skb->protocol = eth_type_trans(skb, ifp->ndev);
 	if (!rx_list) {
