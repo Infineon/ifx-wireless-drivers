@@ -18,6 +18,7 @@ brcmfmac-objs += \
 		chip.o \
 		fwil.o \
 		fweh.o \
+		ap_isolation.o \
 		p2p.o \
 		proto.o \
 		common.o \
