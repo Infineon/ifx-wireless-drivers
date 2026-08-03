@@ -231,6 +231,7 @@ struct brcmf_if {
 	spinlock_t twt_sess_list_lock;
 	struct timer_list twt_evt_timeout;	/* TWT event timeout */
 	bool fmac_pkt_fwd_en;
+	struct brcmf_ip_map_table *ip_map_table;
 };
 
 struct ether_addr {
@@ -271,5 +272,9 @@ int brcmf_pktfilter_enable(struct net_device *ndev, bool enable);
 void brcmf_del_sta(struct brcmf_if *ifp, const u8 *ea);
 struct brcmf_sta *brcmf_find_sta(struct brcmf_if *ifp, const u8 *ea);
 struct brcmf_sta *brcmf_findadd_sta(struct brcmf_if *ifp, const u8 *ea);
+bool brcmf_ap_isolation_rx(struct brcmf_pub *drvr, struct brcmf_if *ifp,
+			   struct ethhdr *eh, u8 *pktdata, int pktlen);
+void brcmf_ipmap_cleanup(struct brcmf_if *ifp);
+void brcmf_ipmap_del_by_mac(struct brcmf_if *ifp, const u8 *ea);
 void brcmf_wlanregon_gpio_toggle(u8 gpio_on);
 #endif /* BRCMFMAC_CORE_H */
