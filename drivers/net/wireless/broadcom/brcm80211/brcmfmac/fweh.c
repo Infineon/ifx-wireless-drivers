@@ -217,7 +217,7 @@ static void brcmf_fweh_handle_if_event(struct brcmf_pub *drvr,
 
 		/* Default handling in case no-one waits for this event */
 		if (!armed)
-			brcmf_remove_interface(ifp, false);
+			brcmf_remove_interface(ifp, BRCMF_IF_REMOVE_UNLOCKED);
 	}
 }
 
