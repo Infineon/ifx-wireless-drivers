@@ -2509,7 +2509,7 @@ int brcmf_p2p_del_vif(struct wiphy *wiphy, struct wireless_dev *wdev)
 		else
 			err = 0;
 	}
-	brcmf_remove_interface(vif->ifp, true);
+	brcmf_remove_interface(vif->ifp, BRCMF_IF_REMOVE_WDEV_LOCKED);
 
 	brcmf_cfg80211_arm_vif_event(cfg, NULL);
 	if (iftype != NL80211_IFTYPE_P2P_DEVICE) {
@@ -2522,7 +2522,7 @@ int brcmf_p2p_del_vif(struct wiphy *wiphy, struct wireless_dev *wdev)
 	return err;
 }
 
-void brcmf_p2p_ifp_removed(struct brcmf_if *ifp, bool locked)
+void brcmf_p2p_ifp_removed(struct brcmf_if *ifp, enum brcmf_if_remove_mode mode)
 {
 	struct brcmf_cfg80211_info *cfg;
 	struct brcmf_cfg80211_vif *vif;
@@ -2531,16 +2531,19 @@ void brcmf_p2p_ifp_removed(struct brcmf_if *ifp, bool locked)
 	vif = ifp->vif;
 	cfg = wdev_to_cfg(&vif->wdev);
 	cfg->p2p.bss_idx[P2PAPI_BSSCFG_DEVICE].vif = NULL;
-	if (!locked) {
+	if (mode == BRCMF_IF_REMOVE_UNLOCKED) {
 		rtnl_lock();
 		wiphy_lock(cfg->wiphy);
-		cfg80211_unregister_wdev(&vif->wdev);
+		if (vif->wdev.registered)
+			cfg80211_unregister_wdev(&vif->wdev);
 		wiphy_unlock(cfg->wiphy);
 		rtnl_unlock();
 	} else {
-		cfg80211_unregister_wdev(&vif->wdev);
+		if (vif->wdev.registered)
+			cfg80211_unregister_wdev(&vif->wdev);
 	}
 	brcmf_free_vif(vif);
+	ifp->vif = NULL;
 }
 
 int brcmf_p2p_start_device(struct wiphy *wiphy, struct wireless_dev *wdev)
@@ -2627,7 +2630,7 @@ void brcmf_p2p_detach(struct brcmf_p2p_info *p2p)
 	if (vif != NULL) {
 		brcmf_p2p_cancel_remain_on_channel(vif->ifp);
 		brcmf_p2p_deinit_discovery(p2p);
-		brcmf_remove_interface(vif->ifp, false);
+		brcmf_remove_interface(vif->ifp, BRCMF_IF_REMOVE_UNLOCKED);
 	}
 	/* just set it all to zero */
 	memset(p2p, 0, sizeof(*p2p));

@@ -1355,7 +1355,7 @@ static int brcmf_mon_del_vif(struct wiphy *wiphy, struct wireless_dev *wdev)
 
 	ndev->netdev_ops->ndo_stop(ndev);
 
-	brcmf_net_detach(ndev, true);
+	brcmf_net_detach(ndev, BRCMF_IF_REMOVE_WDEV_LOCKED);
 
 	cfg->pub->mon_if = NULL;
 
@@ -1566,7 +1566,7 @@ static int brcmf_cfg80211_del_apsta_iface(struct wiphy *wiphy,
 		goto err_unarm;
 	}
 
-	brcmf_remove_interface(ifp, true);
+	brcmf_remove_interface(ifp, BRCMF_IF_REMOVE_WDEV_LOCKED);
 
 err_unarm:
 	brcmf_cfg80211_arm_vif_event(cfg, NULL);

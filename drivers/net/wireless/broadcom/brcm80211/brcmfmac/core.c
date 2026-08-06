@@ -1051,11 +1051,13 @@ fail:
 	return -EBADE;
 }
 
-void brcmf_net_detach(struct net_device *ndev, bool locked)
+void brcmf_net_detach(struct net_device *ndev, enum brcmf_if_remove_mode mode)
 {
 	if (ndev->reg_state == NETREG_REGISTERED) {
-		if (locked)
+		if (mode == BRCMF_IF_REMOVE_WDEV_LOCKED)
 			cfg80211_unregister_netdevice(ndev);
+		else if (mode == BRCMF_IF_REMOVE_NETDEV_RTNL)
+			unregister_netdevice(ndev);
 		else
 			unregister_netdev(ndev);
 	} else {
@@ -1234,7 +1236,7 @@ struct brcmf_if *brcmf_add_if(struct brcmf_pub *drvr, s32 bsscfgidx, s32 ifidx,
 			bphy_err(drvr, "ERROR: netdev:%s already exists\n",
 				 ifp->ndev->name);
 			netif_stop_queue(ifp->ndev);
-			brcmf_net_detach(ifp->ndev, false);
+			brcmf_net_detach(ifp->ndev, BRCMF_IF_REMOVE_UNLOCKED);
 			drvr->iflist[bsscfgidx] = NULL;
 		} else {
 			brcmf_dbg(INFO, "netdev:%s ignore IF event\n",
@@ -1292,7 +1294,7 @@ struct brcmf_if *brcmf_add_if(struct brcmf_pub *drvr, s32 bsscfgidx, s32 ifidx,
 }
 
 static void brcmf_del_if(struct brcmf_pub *drvr, s32 bsscfgidx,
-			 bool locked)
+			 enum brcmf_if_remove_mode mode)
 {
 	struct brcmf_if *ifp;
 	int ifidx;
@@ -1313,9 +1315,11 @@ static void brcmf_del_if(struct brcmf_pub *drvr, s32 bsscfgidx,
 	if (ifp->ndev) {
 		if (bsscfgidx == 0) {
 			if (ifp->ndev->netdev_ops == &brcmf_netdev_ops_pri) {
-				rtnl_lock();
+				if (mode == BRCMF_IF_REMOVE_UNLOCKED)
+					rtnl_lock();
 				brcmf_netdev_stop(ifp->ndev);
-				rtnl_unlock();
+				if (mode == BRCMF_IF_REMOVE_UNLOCKED)
+					rtnl_unlock();
 			}
 		} else {
 			netif_stop_queue(ifp->ndev);
@@ -1325,7 +1329,7 @@ static void brcmf_del_if(struct brcmf_pub *drvr, s32 bsscfgidx,
 			cancel_work_sync(&ifp->multicast_work);
 			cancel_work_sync(&ifp->ndoffload_work);
 		}
-		brcmf_net_detach(ifp->ndev, locked);
+		brcmf_net_detach(ifp->ndev, mode);
 	} else {
 		/* Only p2p device interfaces which get dynamically created
 		 * end up here. In this case the p2p module should be informed
@@ -1334,8 +1338,18 @@ static void brcmf_del_if(struct brcmf_pub *drvr, s32 bsscfgidx,
 		 * serious troublesome side effects. The p2p module will clean
 		 * up the ifp if needed.
 		 */
-		brcmf_p2p_ifp_removed(ifp, locked);
+		/*
+		 * Make the interface unreachable before unregistering and
+		 * freeing its wdev.  All interface removal paths are serialized
+		 * by RTNL, so a concurrent lookup cannot pick this ifp again.
+		 */
+		drvr->iflist[bsscfgidx] = NULL;
+		if (drvr->if2bss[ifidx] == bsscfgidx)
+			drvr->if2bss[ifidx] = BRCMF_BSSIDX_INVALID;
+
+		brcmf_p2p_ifp_removed(ifp, mode);
 		kfree(ifp);
+		return;
 	}
 
 	drvr->iflist[bsscfgidx] = NULL;
@@ -1343,7 +1357,7 @@ static void brcmf_del_if(struct brcmf_pub *drvr, s32 bsscfgidx,
 		drvr->if2bss[ifidx] = BRCMF_BSSIDX_INVALID;
 }
 
-void brcmf_remove_interface(struct brcmf_if *ifp, bool locked)
+void brcmf_remove_interface(struct brcmf_if *ifp, enum brcmf_if_remove_mode mode)
 {
 	if (!ifp || !(ifp->drvr) || WARN_ON(ifp->drvr->iflist[ifp->bsscfgidx] != ifp)) {
 		brcmf_err("Invalid interface or driver\n");
@@ -1351,7 +1365,7 @@ void brcmf_remove_interface(struct brcmf_if *ifp, bool locked)
 	}
 	brcmf_dbg(TRACE, "Enter, bsscfgidx=%d, ifidx=%d\n", ifp->bsscfgidx, ifp->ifidx);
 	brcmf_proto_del_if(ifp->drvr, ifp);
-	brcmf_del_if(ifp->drvr, ifp->bsscfgidx, locked);
+	brcmf_del_if(ifp->drvr, ifp->bsscfgidx, mode);
 }
 
 static int brcmf_psm_watchdog_notify(struct brcmf_if *ifp,
@@ -1725,9 +1739,9 @@ fail:
 		brcmf_cfg80211_detach(drvr->config);
 		drvr->config = NULL;
 	}
-	brcmf_net_detach(ifp->ndev, false);
+	brcmf_net_detach(ifp->ndev, BRCMF_IF_REMOVE_UNLOCKED);
 	if (p2p_ifp)
-		brcmf_net_detach(p2p_ifp->ndev, false);
+		brcmf_net_detach(p2p_ifp->ndev, BRCMF_IF_REMOVE_UNLOCKED);
 	drvr->iflist[0] = NULL;
 	drvr->iflist[1] = NULL;
 	if (drvr->settings->ignore_probe_fail)
@@ -1882,11 +1896,25 @@ void brcmf_detach(struct device *dev)
 #endif
 
 	brcmf_bus_change_state(bus_if, BRCMF_BUS_DOWN);
+
+	rtnl_lock();
 	/* make sure primary interface removed last */
 	for (i = BRCMF_MAX_IFS - 1; i > -1; i--) {
-		if (drvr->iflist[i])
-			brcmf_remove_interface(drvr->iflist[i], false);
+		struct brcmf_if *ifp = drvr->iflist[i];
+
+		if (!ifp)
+			continue;
+
+		if (ifp->ndev) {
+			brcmf_remove_interface(ifp, BRCMF_IF_REMOVE_NETDEV_RTNL);
+		} else {
+			wiphy_lock(drvr->wiphy);
+			brcmf_remove_interface(ifp, BRCMF_IF_REMOVE_WDEV_LOCKED);
+			wiphy_unlock(drvr->wiphy);
+		}
 	}
+	rtnl_unlock();
+
 	brcmf_bus_stop(drvr->bus_if);
 
 	if (drvr->settings->pkt_prio) {
@@ -1898,7 +1926,7 @@ void brcmf_detach(struct device *dev)
 	brcmf_proto_detach(drvr);
 
 	if (drvr->mon_if) {
-		brcmf_net_detach(drvr->mon_if->ndev, false);
+		brcmf_net_detach(drvr->mon_if->ndev, BRCMF_IF_REMOVE_UNLOCKED);
 		drvr->mon_if = NULL;
 	}
 
