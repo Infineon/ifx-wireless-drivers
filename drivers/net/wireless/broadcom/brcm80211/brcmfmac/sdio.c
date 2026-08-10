@@ -5223,13 +5223,12 @@ brcmf_sdio_probe_attach(struct brcmf_sdio *bus)
 	 */
 	brcmf_sdiod_sgtable_alloc(sdiodev);
 
-	/* wowl can be supported when KEEP_POWER is true and (WAKE_SDIO_IRQ
-	 * is true or when platform data OOB irq is true).
+	/* WoWL firmware programming only requires KEEP_POWER. The host wake
+	 * source may be provided outside brcmfmac, e.g. a board-level GPIO
+	 * wake key wired to the WLAN wowl_gpio.
 	 */
 	if (IS_ENABLED(CONFIG_PM_SLEEP) &&
-	    (sdio_get_host_pm_caps(sdiodev->func1) & MMC_PM_KEEP_POWER) &&
-	    ((sdio_get_host_pm_caps(sdiodev->func1) & MMC_PM_WAKE_SDIO_IRQ) ||
-	     (sdiodev->settings->bus.sdio.oob_irq_supported)))
+	    (sdio_get_host_pm_caps(sdiodev->func1) & MMC_PM_KEEP_POWER))
 		sdiodev->bus_if->wowl_supported = true;
 
 	if (brcmf_sdio_kso_init(bus)) {

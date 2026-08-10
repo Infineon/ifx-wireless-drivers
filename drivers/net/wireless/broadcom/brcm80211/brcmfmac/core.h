@@ -137,6 +137,7 @@ struct brcmf_pub {
 		*reorder_flows[BRCMF_AMPDU_RX_REORDER_MAXFLOWS];
 
 	u8 feat_flags[DIV_ROUND_UP(BRCMF_FEAT_LAST, 8)];
+	u32 wowl_cap;
 	u32 chip_quirks;
 	int req_mpc;
 
