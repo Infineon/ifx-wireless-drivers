@@ -1744,6 +1744,10 @@ void brcmf_chip_set_passive(struct brcmf_chip *pub)
 	brcmf_dbg(TRACE, "Enter\n");
 
 	chip = container_of(pub, struct brcmf_chip_priv, pub);
+
+	if (pub->chip == CY_CC_55572_CHIP_ID)
+		return;
+
 	arm = brcmf_chip_get_core(pub, BCMA_CORE_ARM_CR4);
 	if (arm) {
 		brcmf_chip_cr4_set_passive(chip);
