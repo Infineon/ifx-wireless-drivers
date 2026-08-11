@@ -2538,12 +2538,10 @@ brcmf_pcie_buscore_sec_attach(void *ctx, struct brcmf_blhs **blhs, struct brcmf_
 		else
 			pcie_enum = BRCMF_PCIE_BAR0_PCIE_ENUM_OFFSET;
 
-		pci_read_config_dword(devinfo->pdev, PCI_BASE_ADDRESS_0,
-				      &regdata);
-		addr = regdata + pcie_enum + blhsh->h2d;
+		addr = SI_ENUM_BASE_DEFAULT + pcie_enum + blhsh->h2d;
 		brcmf_pcie_buscore_write32(ctx, addr, 0);
 
-		addr = regdata + pcie_enum + blhsh->d2h;
+		addr = SI_ENUM_BASE_DEFAULT + pcie_enum + blhsh->d2h;
 		SPINWAIT_MS((brcmf_pcie_buscore_read32(ctx, addr) & flag) == 0,
 			    timeout, interval);
 		regdata = brcmf_pcie_buscore_read32(ctx, addr);
