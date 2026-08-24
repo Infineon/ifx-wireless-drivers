@@ -443,6 +443,14 @@ const struct wiphy_vendor_command brcmf_vendor_cmds[] = {
 			   VENDOR_CMD_RAW_DATA,
 			   ifx_cfg80211_vndr_cmds_rrm_cap)
 	},
+	{
+		IFX_SUBCMD(SAE_TRANSITION_STATE,
+			   (WIPHY_VENDOR_CMD_NEED_WDEV |
+			   WIPHY_VENDOR_CMD_NEED_NETDEV),
+			   ifx_vendor_attr_sae_transition_state_policy,
+			   ifx_cfg80211_vndr_cmds_sae_transition_state),
+		.maxattr = IFX_VENDOR_ATTR_SAE_TRANSITION_STATE_MAX
+	},
 
 };
 

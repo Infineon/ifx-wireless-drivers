@@ -117,6 +117,9 @@ struct bcm_iov_buf {
  *
  * @IFX_VENDOR_SCMD_RRM_CAP: Vendor command to enable/disable RRM capabilities
  *
+ * @IFX_VENDOR_SCMD_SAE_TRANSITION_STATE: Configure whether the STA network
+ *	profile allows both SAE and WPA-PSK.
+ *
  * @IFX_VENDOR_SCMD_MAX: This acts as a the tail of cmds list.
  *      Make sure it located at the end of the list.
  */
@@ -154,7 +157,8 @@ enum ifx_nl80211_vendor_subcmds {
 	SCMD(SSID_PROT)		= 30,
 	SCMD(MCHAN_CONFIG)	= 31,
 	SCMD(RRM_CAP)		= 32,
-	SCMD(MAX)		= 33
+	SCMD(SAE_TRANSITION_STATE) = 35,
+	SCMD(MAX)		= 36
 };
 
 /* enum ifx_vendor_evts - IFX nl80211 vendor events
@@ -739,6 +743,20 @@ ifx_vendor_attr_ssid_prot_policy[IFX_VENDOR_ATTR_SSID_PROT_MAX + 1] = {
 	[IFX_VENDOR_ATTR_SSID_PROT_MAX] = {.type = NLA_U8},
 };
 
+enum ifx_vendor_attr_sae_transition_state {
+	IFX_VENDOR_ATTR_SAE_TRANSITION_STATE_UNSPEC,
+	IFX_VENDOR_ATTR_SAE_TRANSITION_STATE,
+	IFX_VENDOR_ATTR_SAE_TRANSITION_STATE_MAX
+};
+
+static const struct nla_policy
+ifx_vendor_attr_sae_transition_state_policy
+	[IFX_VENDOR_ATTR_SAE_TRANSITION_STATE_MAX + 1] = {
+	[IFX_VENDOR_ATTR_SAE_TRANSITION_STATE_UNSPEC] = {.type = NLA_U8},
+	[IFX_VENDOR_ATTR_SAE_TRANSITION_STATE] = {.type = NLA_U8},
+	[IFX_VENDOR_ATTR_SAE_TRANSITION_STATE_MAX] = {.type = NLA_U8},
+};
+
 #define WL_MKEEP_ALIVE_VERSION		1
 #define WL_MKEEP_ALIVE_IMMEDIATE	0x80000000
 
@@ -854,4 +872,7 @@ int ifx_cfg80211_vndr_cmds_mchan_config(struct wiphy *wiphy,
 					struct wireless_dev *wdev, const void *data, int len);
 int ifx_cfg80211_vndr_cmds_rrm_cap(struct wiphy *wiphy, struct wireless_dev *wdev,
 				   const void *data, int len);
+int ifx_cfg80211_vndr_cmds_sae_transition_state(struct wiphy *wiphy,
+						struct wireless_dev *wdev,
+						const void *data, int len);
 #endif /* IFX_VENDOR_H */

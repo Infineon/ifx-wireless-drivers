@@ -1488,6 +1488,57 @@ int ifx_cfg80211_vndr_cmds_ssid_prot(struct wiphy *wiphy,
 	return ret;
 }
 
+int ifx_cfg80211_vndr_cmds_sae_transition_state(struct wiphy *wiphy,
+						struct wireless_dev *wdev,
+						const void *data, int len)
+{
+	int ret = 0;
+	u8 state = 0;
+	struct brcmf_cfg80211_vif *vif;
+	struct brcmf_if *ifp;
+	const struct nlattr *attr_iter;
+	int tmp, attr_type = 0;
+
+	vif = container_of(wdev, struct brcmf_cfg80211_vif, wdev);
+	ifp = vif->ifp;
+
+	nla_for_each_attr(attr_iter, data, len, tmp) {
+		attr_type = nla_type(attr_iter);
+		if (attr_type == IFX_VENDOR_ATTR_SAE_TRANSITION_STATE) {
+			state = nla_get_u8(attr_iter);
+			if (state > 1) {
+				brcmf_err("Invalid sae_transition_state=%d\n", state);
+				return -EINVAL;
+			}
+
+			/* WLSAE based FW consults "sae_transition_mode" while
+			 * WL_EXTSAE based FW consults "extsae_transition_mode"
+			 * to decide whether both SAE and WPA-PSK are allowed
+			 * for a connection and roaming.
+			 */
+			if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE_EXT)) {
+				ret = brcmf_fil_iovar_int_set(ifp, "extsae_transition_mode",
+							      state, NULL);
+				if (ret)
+					brcmf_err("Failed set extsae_transition_mode, ret=%d\n",
+						  ret);
+				else
+					brcmf_dbg(INFO, "extsae_transition_mode is %s\n",
+						  state ? "enabled" : "disabled");
+			} else {
+				ret = brcmf_fil_iovar_int_set(ifp, "sae_transition_mode",
+							      state, NULL);
+				if (ret)
+					brcmf_err("Failed set sae_transition_mode, ret=%d\n", ret);
+				else
+					brcmf_dbg(INFO, "sae_transition_mode is %s\n",
+						  state ? "enabled" : "disabled");
+			}
+		}
+	}
+	return ret;
+}
+
 int ifx_cfg80211_vndr_cmds_mchan_config(struct wiphy *wiphy,
 					struct wireless_dev *wdev,
 					const void *data, int len)
