@@ -66,6 +66,8 @@ extern struct brcmf_mp_global_t brcmf_mp_global;
  * @fw_ap_select: Allow FW to select AP.
  * @disable_6ghz: Disable 6GHz operation
  * @sdio_in_isr: Handle SDIO DPC in ISR.
+ * @sdio_tput_mode: SDIO throughput profile.
+ * @sdio_dotxinrx: Allow SDIO TX queue draining during RX frame processing.
  * @offload_prof: Enable offloads configuration power profile (Low,Mid,High)
  * @offload_feat: offloads feature flags to be enabled for selected pwr profile
  * @afq_enable: Enable AFQ txstatus mechanism.
@@ -90,6 +92,8 @@ struct brcmf_mp_device {
 	bool		disable_6ghz;
 	bool		sdio_in_isr;
 	bool		sdio_rxf_in_kthread_enabled;
+	unsigned int	sdio_tput_mode;
+	bool		sdio_dotxinrx;
 	unsigned int	offload_prof;
 	unsigned int	offload_feat;
 	bool		afq_enable;

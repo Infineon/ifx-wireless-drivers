@@ -122,6 +122,14 @@ static int brcmf_sdio_rxf_in_kthread;
 module_param_named(sdio_rxf_thread, brcmf_sdio_rxf_in_kthread, int, 0400);
 MODULE_PARM_DESC(sdio_rxf_thread, "SDIO RX Frame in Kthread");
 
+static uint brcmf_sdio_tput_mode;
+module_param_named(sdio_tput_mode, brcmf_sdio_tput_mode, uint, 0400);
+MODULE_PARM_DESC(sdio_tput_mode, "SDIO throughput profile: 0=off, 1=base, 2=dotxinrx");
+
+static int brcmf_sdio_dotxinrx;
+module_param_named(sdio_dotxinrx, brcmf_sdio_dotxinrx, int, 0400);
+MODULE_PARM_DESC(sdio_dotxinrx, "Drain SDIO TX queue while processing RX frames");
+
 unsigned int brcmf_offload_prof = BRCMF_OL_PROF_TYPE_LOW_PWR;
 module_param_named(offload_prof, brcmf_offload_prof, uint, 0400);
 MODULE_PARM_DESC(offload_prof,
@@ -813,9 +821,15 @@ int brcmf_debugfs_param_read(struct seq_file *s, void *data)
 #endif
 	seq_printf(s, "%-20s: %d\n", "fw_ap_select", !!brcmf_fw_ap_select);
 	seq_printf(s, "%-20s: %d\n", "disable_6ghz", !!brcmf_disable_6ghz);
-	seq_printf(s, "%-20s: %d\n", "sdio_in_isr", !!brcmf_sdio_in_isr);
+	seq_printf(s, "%-20s: %d\n", "sdio_in_isr",
+		   bus_if->drvr->settings->sdio_in_isr);
 	seq_printf(s, "%-20s: %d\n", "pkt_prio", !!brcmf_pkt_prio_enable);
-	seq_printf(s, "%-20s: %d\n", "sdio_rxf_thread", !!brcmf_sdio_rxf_in_kthread);
+	seq_printf(s, "%-20s: %d\n", "sdio_rxf_thread",
+		   bus_if->drvr->settings->sdio_rxf_in_kthread_enabled);
+	seq_printf(s, "%-20s: %u\n", "sdio_tput_mode",
+		   bus_if->drvr->settings->sdio_tput_mode);
+	seq_printf(s, "%-20s: %d\n", "sdio_dotxinrx",
+		   bus_if->drvr->settings->sdio_dotxinrx);
 	seq_printf(s, "%-20s: %d\n", "offload_prof", brcmf_offload_prof);
 	seq_printf(s, "%-20s: 0x%x\n", "offload_feat", brcmf_offload_feat);
 	seq_printf(s, "%-20s: %d\n", "txglomsz", brcmf_sdiod_txglomsz);
@@ -881,6 +895,24 @@ struct brcmf_mp_device *brcmf_get_module_param(struct device *dev,
 	brcmf_dbg(INFO, "pkt_prio: %d\n", settings->pkt_prio);
 	settings->sdio_rxf_in_kthread_enabled = !!brcmf_sdio_rxf_in_kthread;
 	brcmf_dbg(INFO, "sdio_rxf_thread: %d\n", settings->sdio_rxf_in_kthread_enabled);
+	settings->sdio_dotxinrx = !!brcmf_sdio_dotxinrx;
+	brcmf_dbg(INFO, "sdio_dotxinrx: %d\n", settings->sdio_dotxinrx);
+	settings->sdio_tput_mode = brcmf_sdio_tput_mode;
+	if (settings->sdio_tput_mode > 2) {
+		brcmf_err("invalid sdio_tput_mode %u, using 0\n",
+			  settings->sdio_tput_mode);
+		settings->sdio_tput_mode = 0;
+	}
+	if (settings->sdio_tput_mode) {
+		settings->sdio_in_isr = true;
+		settings->sdio_rxf_in_kthread_enabled = true;
+		settings->sdio_dotxinrx = settings->sdio_tput_mode == 2;
+	}
+	brcmf_info("sdio params: in_isr=%d rxf_thread=%d tput_mode=%u dotxinrx=%d\n",
+		   settings->sdio_in_isr,
+		   settings->sdio_rxf_in_kthread_enabled,
+		   settings->sdio_tput_mode,
+		   settings->sdio_dotxinrx);
 
 	brcmf_dbg(INFO, "offload_prof: %d\n", brcmf_offload_prof);
 	if (brcmf_offload_prof >= BRCMF_OL_PROF_TYPE_MAX) {
