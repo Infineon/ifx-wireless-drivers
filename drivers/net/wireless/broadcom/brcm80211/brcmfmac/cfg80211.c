@@ -4925,6 +4925,7 @@ static s32 brcmf_cfg80211_resume(struct wiphy *wiphy)
 	struct brcmf_cfg80211_info *config = drvr->config;
 	int retry = BRCMF_PM_WAIT_MAXRETRY;
 	s32 power_mode;
+	s32 err;
 
 	power_mode = cfg->pwr_save ? ifp->drvr->settings->default_pm : PM_OFF;
 
@@ -4967,7 +4968,13 @@ static s32 brcmf_cfg80211_resume(struct wiphy *wiphy)
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_OFFLOADS))
 		brcmf_generic_offload_enable(ifp, brcmf_offload_feat, false);
 
+	/* Inform fw that host has resumed */
+	err = brcmf_fil_iovar_int_set(ifp, "host_suspend", 0, NULL);
+	if (err)
+		bphy_err(drvr, "failed to clear host_suspend: %d\n", err);
+
 	config->pm_state = BRCMF_CFG80211_PM_STATE_RESUMED;
+
 	return 0;
 }
 
@@ -5055,6 +5062,7 @@ static s32 brcmf_cfg80211_suspend(struct wiphy *wiphy,
 	struct brcmf_if *ifp = netdev_priv(ndev);
 	struct brcmf_cfg80211_vif *vif;
 	struct brcmf_cfg80211_info *config = ifp->drvr->config;
+	s32 err;
 
 	brcmf_dbg(TRACE, "Enter\n");
 
@@ -5065,6 +5073,11 @@ static s32 brcmf_cfg80211_suspend(struct wiphy *wiphy,
 	 */
 	if (!check_vif_up(ifp->vif))
 		goto exit;
+
+	/* Inform fw that host is suspending */
+	err = brcmf_fil_iovar_int_set(ifp, "host_suspend", 1, NULL);
+	if (err)
+		bphy_err(ifp->drvr, "failed to set host_suspend: %d\n", err);
 
 	/* Stop scheduled scan */
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_PNO))
