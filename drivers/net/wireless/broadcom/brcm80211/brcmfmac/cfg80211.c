@@ -4785,6 +4785,8 @@ static s32 brcmf_config_wowl_pattern(struct brcmf_if *ifp, u8 cmd[4],
 		memcpy(buf + sizeof(*filter) + masksize, pattern, patternsize);
 
 	ret = brcmf_fil_iovar_data_set(ifp, "wowl_pattern", buf, bufsize, NULL);
+	if (ret)
+		brcmf_err("WOWL pattern cmd=%.4s failed, err=%d\n", cmd, ret);
 
 	kfree(buf);
 	return ret;
@@ -4936,15 +4938,17 @@ static s32 brcmf_cfg80211_resume(struct wiphy *wiphy)
 
 	config->pm_state = BRCMF_CFG80211_PM_STATE_RESUMING;
 
-	if (cfg->wowl.active) {
-		/* wait for bus resumed */
-		while (retry && bus_if->state != BRCMF_BUS_UP) {
-			usleep_range(10000, 20000);
-			retry--;
-		}
-		if (!retry && bus_if->state != BRCMF_BUS_UP)
-			brcmf_err("timed out wait for bus resume\n");
+	/* Wait for the bus before issuing firmware commands on resume. */
+	while (retry && bus_if->state != BRCMF_BUS_UP) {
+		usleep_range(10000, 20000);
+		retry--;
+	}
+	if (!retry && bus_if->state != BRCMF_BUS_UP) {
+		brcmf_err("timed out wait for bus resume\n");
+		goto done;
+	}
 
+	if (cfg->wowl.active) {
 		brcmf_report_wowl_wakeind(wiphy, ifp);
 		brcmf_fil_iovar_int_set(ifp, "wowl_clear", 0, NULL);
 		brcmf_config_wowl_pattern(ifp, "clr", NULL, 0, NULL, 0);
@@ -4976,6 +4980,7 @@ static s32 brcmf_cfg80211_resume(struct wiphy *wiphy)
 	if (err)
 		bphy_err(drvr, "failed to clear host_suspend: %d\n", err);
 
+done:
 	config->pm_state = BRCMF_CFG80211_PM_STATE_RESUMED;
 
 	return 0;
@@ -5000,6 +5005,14 @@ static void brcmf_configure_wowl(struct brcmf_cfg80211_info *cfg,
 		wowl_config = BRCMF_WOWL_DIS | BRCMF_WOWL_BCN | BRCMF_WOWL_RETR;
 	if (wowl->magic_pkt)
 		wowl_config |= BRCMF_WOWL_MAGIC;
+	if (wowl->eap_identity_req) {
+		if (cfg->pub->wowl_cap & BRCMF_WOWL_EAPID)
+			wowl_config |= BRCMF_WOWL_EAPID;
+	}
+	if (wowl->four_way_handshake) {
+		if (cfg->pub->wowl_cap & BRCMF_WOWL_M1)
+			wowl_config |= BRCMF_WOWL_M1;
+	}
 	if ((wowl->patterns) && (wowl->n_patterns)) {
 		wowl_config |= BRCMF_WOWL_NET;
 		for (i = 0; i < wowl->n_patterns; i++) {
@@ -9983,8 +9996,6 @@ err:
 
 #ifdef CONFIG_PM
 static const struct wiphy_wowlan_support brcmf_wowlan_support = {
-	.flags = WIPHY_WOWLAN_MAGIC_PKT | WIPHY_WOWLAN_DISCONNECT,
-	.n_patterns = BRCMF_WOWL_MAXPATTERNS,
 	.pattern_max_len = BRCMF_WOWL_MAXPATTERNSIZE,
 	.pattern_min_len = 1,
 	.max_pkt_offset = 1500,
@@ -9998,6 +10009,7 @@ static void brcmf_wiphy_wowl_params(struct wiphy *wiphy, struct brcmf_if *ifp)
 	struct brcmf_pub *drvr = cfg->pub;
 	struct wiphy_wowlan_support *wowl;
 	struct cfg80211_wowlan *brcmf_wowlan_config = NULL;
+	u32 wowl_cap = drvr->wowl_cap;
 
 	wowl = kmemdup(&brcmf_wowlan_support, sizeof(brcmf_wowlan_support),
 		       GFP_KERNEL);
@@ -10006,6 +10018,19 @@ static void brcmf_wiphy_wowl_params(struct wiphy *wiphy, struct brcmf_if *ifp)
 		wiphy->wowlan = &brcmf_wowlan_support;
 		return;
 	}
+
+	wowl->flags = 0;
+	wowl->n_patterns = 0;
+	if (wowl_cap & BRCMF_WOWL_MAGIC)
+		wowl->flags |= WIPHY_WOWLAN_MAGIC_PKT;
+	if (wowl_cap & (BRCMF_WOWL_DIS | BRCMF_WOWL_BCN | BRCMF_WOWL_RETR))
+		wowl->flags |= WIPHY_WOWLAN_DISCONNECT;
+	if (wowl_cap & BRCMF_WOWL_NET)
+		wowl->n_patterns = BRCMF_WOWL_MAXPATTERNS;
+	if (wowl_cap & BRCMF_WOWL_EAPID)
+		wowl->flags |= WIPHY_WOWLAN_EAP_IDENTITY_REQ;
+	if (wowl_cap & BRCMF_WOWL_M1)
+		wowl->flags |= WIPHY_WOWLAN_4WAY_HANDSHAKE;
 
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_PNO)) {
 		if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_WOWL_ND)) {
@@ -10019,8 +10044,7 @@ static void brcmf_wiphy_wowl_params(struct wiphy *wiphy, struct brcmf_if *ifp)
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_WOWL_GTK) ||
 	    brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GTKO))
 		wowl->flags |= WIPHY_WOWLAN_SUPPORTS_GTK_REKEY;
-
-	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_WOWL_GTK))
+	if (wowl_cap & BRCMF_WOWL_GTK_FAILURE)
 		wowl->flags |= WIPHY_WOWLAN_GTK_REKEY_FAILURE;
 
 	wiphy->wowlan = wowl;
@@ -10030,17 +10054,21 @@ static void brcmf_wiphy_wowl_params(struct wiphy *wiphy, struct brcmf_if *ifp)
 				      GFP_KERNEL);
 	if (brcmf_wowlan_config) {
 		brcmf_wowlan_config->any = false;
-		brcmf_wowlan_config->disconnect = true;
-		brcmf_wowlan_config->eap_identity_req = true;
-		brcmf_wowlan_config->four_way_handshake = true;
+		brcmf_wowlan_config->disconnect =
+			!!(wowl_cap & (BRCMF_WOWL_DIS | BRCMF_WOWL_BCN |
+				       BRCMF_WOWL_RETR));
+		brcmf_wowlan_config->magic_pkt =
+			!!(wowl_cap & BRCMF_WOWL_MAGIC);
+		brcmf_wowlan_config->eap_identity_req =
+			!!(wowl_cap & BRCMF_WOWL_EAPID);
+		brcmf_wowlan_config->four_way_handshake =
+			!!(wowl_cap & BRCMF_WOWL_M1);
 		brcmf_wowlan_config->rfkill_release = false;
 		brcmf_wowlan_config->patterns = NULL;
 		brcmf_wowlan_config->n_patterns = 0;
 		brcmf_wowlan_config->tcp = NULL;
-		if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_WOWL_GTK))
-			brcmf_wowlan_config->gtk_rekey_failure = true;
-		else
-			brcmf_wowlan_config->gtk_rekey_failure = false;
+		brcmf_wowlan_config->gtk_rekey_failure =
+			!!(wowl_cap & BRCMF_WOWL_GTK_FAILURE);
 	} else {
 		brcmf_err("Can not allocate memory for brcm_wowlan_config\n");
 	}

@@ -1395,14 +1395,11 @@ void brcmf_sdio_wowl_config(struct device *dev, bool enabled)
 	if (!(pm_caps & MMC_PM_KEEP_POWER))
 		goto notsup;
 
-	if (sdiodev->settings->bus.sdio.oob_irq_supported ||
-	    pm_caps & MMC_PM_WAKE_SDIO_IRQ) {
-		/* Stop ACPI from turning off the device when wowl is enabled */
-		brcmf_sdiod_acpi_set_power_manageable(sdiodev, !enabled);
-		sdiodev->wowl_enabled = enabled;
-		brcmf_dbg(SDIO, "Configuring WOWL, enabled=%d\n", enabled);
-		return;
-	}
+	/* Stop ACPI from turning off the device when wowl is enabled */
+	brcmf_sdiod_acpi_set_power_manageable(sdiodev, !enabled);
+	sdiodev->wowl_enabled = enabled;
+	brcmf_dbg(SDIO, "Configuring WOWL, enabled=%d\n", enabled);
+	return;
 
 notsup:
 	brcmf_dbg(SDIO, "WOWL not supported\n");
@@ -1448,7 +1445,8 @@ static int brcmf_ops_sdio_suspend(struct device *dev)
 		if (sdiodev->wowl_enabled) {
 			if (sdiodev->settings->bus.sdio.oob_irq_supported)
 				enable_irq_wake(sdiodev->settings->bus.sdio.oob_irq_nr);
-			else
+			else if (sdio_get_host_pm_caps(sdiodev->func1) &
+				 MMC_PM_WAKE_SDIO_IRQ)
 				sdio_flags |= MMC_PM_WAKE_SDIO_IRQ;
 		}
 

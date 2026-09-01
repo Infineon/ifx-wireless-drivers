@@ -281,6 +281,7 @@ void brcmf_feat_attach(struct brcmf_pub *drvr)
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_WOWL)) {
 		err = brcmf_fil_iovar_int_get(ifp, "wowl_cap", &wowl_cap, NULL);
 		if (!err) {
+			ifp->drvr->wowl_cap = wowl_cap;
 			ifp->drvr->feat_flags[BRCMF_FEAT_WOWL_ARP_ND / 8] |=
 				BIT(BRCMF_FEAT_WOWL_ARP_ND % 8);
 			if (wowl_cap & BRCMF_WOWL_PFN_FOUND)
