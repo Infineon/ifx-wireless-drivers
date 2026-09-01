@@ -506,6 +506,7 @@ struct brcmf_sdio {
 				/* info of current read frame */
 	bool rxskip;		/* Skip receive (awaiting NAK ACK) */
 	bool rxpending;		/* Data frame pending in dongle */
+	bool dotxinrx;		/* Send TX frames during RX processing */
 
 	uint rxbound;		/* Rx frames to read before resched */
 	uint txbound;		/* Tx frames to send before resched */
@@ -858,6 +859,24 @@ static bool data_ok(struct brcmf_sdio *bus)
 {
 	return (u8)(bus->tx_max - bus->tx_seq) > TXCTL_CREDITS &&
 	       ((u8)(bus->tx_max - bus->tx_seq) & 0x80) == 0;
+}
+
+static uint brcmf_sdio_sendfromq(struct brcmf_sdio *bus, uint maxframes);
+
+static void brcmf_sdio_dotxinrx(struct brcmf_sdio *bus)
+{
+	if (!bus->dotxinrx)
+		return;
+	if (bus->clkstate != CLK_AVAIL)
+		return;
+	if (atomic_read(&bus->fcstate))
+		return;
+	if (!data_ok(bus))
+		return;
+	if (!brcmu_pktq_mlen(&bus->txq, ~bus->flowcontrol))
+		return;
+
+	brcmf_sdio_sendfromq(bus, bus->txbound);
 }
 
 /* To check if there's window offered */
@@ -2373,6 +2392,7 @@ static uint brcmf_sdio_readframes(struct brcmf_sdio *bus, uint maxframes)
 	for (rd->seq_num = bus->rx_seq, rxleft = maxframes;
 	     !bus->rxskip && rxleft && bus->sdiodev->state == BRCMF_SDIOD_DATA;
 	     rd->seq_num++, rxleft--) {
+		brcmf_sdio_dotxinrx(bus);
 
 		/* Handle glomming separately */
 		if (bus->glomd || !skb_queue_empty(&bus->glom)) {
@@ -5203,6 +5223,7 @@ brcmf_sdio_probe_attach(struct brcmf_sdio *bus)
 		ret = PTR_ERR_OR_ZERO(sdiodev->settings);
 		goto fail;
 	}
+	bus->dotxinrx = sdiodev->settings->sdio_dotxinrx;
 
 	if (sdiodev->settings->bus.sdio.oob_irq_supported) {
 		/*Below Module Params are not supported in OOB mode*/
