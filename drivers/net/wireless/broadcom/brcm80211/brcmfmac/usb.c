@@ -21,6 +21,7 @@
 #include "bcdc.h"
 #include "cfg80211.h"
 #include "fwil.h"
+#include "feature.h"
 
 
 #define IOCTL_RESP_TIMEOUT		msecs_to_jiffies(2000)
@@ -1197,6 +1198,21 @@ static void brcmf_usb_wowl_config(struct device *dev, bool enabled)
 	device_set_wakeup_enable(dev, enabled);
 }
 
+static int brcmf_usb_bus_set_fcmode(struct device *dev)
+{
+	struct brcmf_bus *bus_if = dev_get_drvdata(dev);
+	struct brcmf_usbdev_info *devinfo = bus_if->bus_priv.usb->devinfo;
+
+	if (!brcmf_feat_is_enabled(bus_if->drvr->iflist[0],
+				   BRCMF_FEAT_PROPTXSTATUS)) {
+		bus_if->drvr->settings->fcmode = 0;
+		devinfo->settings->fcmode = bus_if->drvr->settings->fcmode;
+		brcmf_dbg(INFO, "Set fcmode = %d\n", devinfo->settings->fcmode);
+	}
+
+	return devinfo->settings->fcmode;
+}
+
 static const struct brcmf_bus_ops brcmf_usb_bus_ops = {
 	.preinit = brcmf_usb_up,
 	.stop = brcmf_usb_down,
@@ -1205,6 +1221,7 @@ static const struct brcmf_bus_ops brcmf_usb_bus_ops = {
 	.rxctl = brcmf_usb_rx_ctlpkt,
 	.get_blob = brcmf_usb_get_blob,
 	.wowl_config = brcmf_usb_wowl_config,
+	.set_fcmode = brcmf_usb_bus_set_fcmode,
 };
 
 #define BRCMF_USB_FW_CODE	0

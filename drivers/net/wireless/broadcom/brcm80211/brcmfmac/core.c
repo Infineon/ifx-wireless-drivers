@@ -1665,7 +1665,7 @@ static int brcmf_bus_started(struct brcmf_pub *drvr, struct cfg80211_ops *ops)
 
 	brcmf_feat_attach(drvr);
 	ret = brcmf_bus_set_fcmode(bus_if);
-	/* Set fcmode = 0 for PCIe/USB */
+	/* Set fcmode = 0 for PCIe */
 	if (ret < 0)
 		drvr->settings->fcmode = 0;
 
