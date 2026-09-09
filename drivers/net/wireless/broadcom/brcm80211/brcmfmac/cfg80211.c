@@ -10011,6 +10011,9 @@ static void brcmf_wiphy_wowl_params(struct wiphy *wiphy, struct brcmf_if *ifp)
 	struct cfg80211_wowlan *brcmf_wowlan_config = NULL;
 	u32 wowl_cap = drvr->wowl_cap;
 
+	if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_WOWL))
+		return;
+
 	wowl = kmemdup(&brcmf_wowlan_support, sizeof(brcmf_wowlan_support),
 		       GFP_KERNEL);
 	if (!wowl) {
@@ -10046,6 +10049,11 @@ static void brcmf_wiphy_wowl_params(struct wiphy *wiphy, struct brcmf_if *ifp)
 		wowl->flags |= WIPHY_WOWLAN_SUPPORTS_GTK_REKEY;
 	if (wowl_cap & BRCMF_WOWL_GTK_FAILURE)
 		wowl->flags |= WIPHY_WOWLAN_GTK_REKEY_FAILURE;
+
+	if (!wowl->flags && !wowl->n_patterns && !wowl->tcp) {
+		kfree(wowl);
+		return;
+	}
 
 	wiphy->wowlan = wowl;
 
