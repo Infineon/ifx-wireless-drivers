@@ -164,10 +164,21 @@ int brcmf_sdiod_intr_register(struct brcmf_sdio_dev *sdiodev)
 	} else {
 		brcmf_dbg(SDIO, "Entering\n");
 		sdio_claim_host(sdiodev->func1);
-		sdio_claim_irq(sdiodev->func1, brcmf_sdiod_ib_irqhandler);
-		sdio_claim_irq(sdiodev->func2, brcmf_sdiod_dummy_irqhandler);
-		sdio_release_host(sdiodev->func1);
+		ret = sdio_claim_irq(sdiodev->func1, brcmf_sdiod_ib_irqhandler);
+		if (ret)
+			goto release_host;
+
+		ret = sdio_claim_irq(sdiodev->func2, brcmf_sdiod_dummy_irqhandler);
+		if (ret) {
+			sdio_release_irq(sdiodev->func1);
+			goto release_host;
+		}
+
 		sdiodev->sd_irq_requested = true;
+release_host:
+		sdio_release_host(sdiodev->func1);
+		if (ret)
+			return ret;
 	}
 
 	return 0;
@@ -1437,8 +1448,15 @@ static int brcmf_ops_sdio_suspend(struct device *dev)
 	sdiodev = bus_if->bus_priv.sdio;
 
 	if (sdiodev->wowl_enabled || !cap_power_off) {
+		brcmf_sdio_wowl_suspend_state(sdiodev->bus);
 		brcmf_sdiod_freezer_on(sdiodev);
 		brcmf_sdio_wd_timer(sdiodev->bus, 0);
+		brcmf_sdio_wowl_suspended_state(sdiodev->bus);
+		if (sdiodev->wowl_enabled &&
+		    !sdiodev->settings->bus.sdio.oob_irq_supported &&
+		    sdiodev->sd_irq_requested) {
+			brcmf_sdiod_intr_unregister(sdiodev);
+		}
 
 		sdio_flags = MMC_PM_KEEP_POWER;
 
@@ -1482,6 +1500,7 @@ static int brcmf_ops_sdio_resume(struct device *dev)
 		if (ret)
 			brcmf_err("Failed to probe device on resume\n");
 	} else {
+		brcmf_sdio_wowl_resume_state(sdiodev->bus);
 		if (sdiodev->wowl_enabled && sdiodev->settings->bus.sdio.oob_irq_supported)
 			disable_irq_wake(sdiodev->settings->bus.sdio.oob_irq_nr);
 
@@ -1517,4 +1536,3 @@ void brcmf_sdio_exit(void)
 
 	sdio_unregister_driver(&brcmf_sdmmc_driver);
 }
-
