@@ -481,6 +481,13 @@ struct brcmf_sdio_count {
 };
 
 /* misc chip info needed by some of the routines */
+enum brcmf_sdio_wowl_pm_state {
+	BRCMF_SDIO_WOWL_PM_RESUMED,
+	BRCMF_SDIO_WOWL_PM_SUSPENDING,
+	BRCMF_SDIO_WOWL_PM_SUSPENDED,
+	BRCMF_SDIO_WOWL_PM_RESUMING,
+};
+
 /* Private data for SDIO bus interaction */
 struct brcmf_sdio {
 	struct brcmf_sdio_dev *sdiodev;	/* sdio device handler */
@@ -561,8 +568,13 @@ struct brcmf_sdio {
 
 	struct workqueue_struct *brcmf_wq;
 	struct work_struct datawork;
+	struct delayed_work wowl_resume_work;
+	/* Serializes WoWLAN PM state and resume retry work. */
+	struct mutex wowl_pm_lock;
+	bool wowl_resume_retry_enabled;
 	bool dpc_triggered;
 	bool dpc_running;
+	atomic_t wowl_pm_state;
 
 	bool txoff;		/* Transmit flow-controlled */
 	struct brcmf_sdio_count sdcnt;
@@ -3345,6 +3357,50 @@ brcmf_sdio_ulp_pre_redownload_check(struct brcmf_sdio *bus, u32 hmb_data)
 	return false;
 }
 
+void brcmf_sdio_wowl_suspend_state(struct brcmf_sdio *bus)
+{
+	if (!bus || !bus->sdiodev->wowl_enabled)
+		return;
+
+	mutex_lock(&bus->wowl_pm_lock);
+	atomic_set(&bus->wowl_pm_state, BRCMF_SDIO_WOWL_PM_SUSPENDING);
+	mutex_unlock(&bus->wowl_pm_lock);
+	cancel_delayed_work_sync(&bus->wowl_resume_work);
+}
+
+void brcmf_sdio_wowl_suspended_state(struct brcmf_sdio *bus)
+{
+	if (!bus || !bus->sdiodev->wowl_enabled)
+		return;
+
+	atomic_set(&bus->wowl_pm_state, BRCMF_SDIO_WOWL_PM_SUSPENDED);
+}
+
+void brcmf_sdio_wowl_resume_state(struct brcmf_sdio *bus)
+{
+	if (!bus || !bus->sdiodev->wowl_enabled)
+		return;
+
+	mutex_lock(&bus->wowl_pm_lock);
+	atomic_set(&bus->wowl_pm_state, BRCMF_SDIO_WOWL_PM_RESUMING);
+	mutex_unlock(&bus->wowl_pm_lock);
+}
+
+static void brcmf_sdio_wowl_resumed_state(struct brcmf_sdio *bus)
+{
+	if (!bus || !bus->sdiodev->wowl_enabled)
+		return;
+
+	atomic_set(&bus->wowl_pm_state, BRCMF_SDIO_WOWL_PM_RESUMED);
+}
+
+static bool brcmf_sdio_wowl_dpc_deferred(struct brcmf_sdio *bus)
+{
+	return bus->sdiodev->wowl_enabled &&
+	       !bus->sdiodev->settings->bus.sdio.oob_irq_supported &&
+	       atomic_read(&bus->wowl_pm_state) != BRCMF_SDIO_WOWL_PM_RESUMED;
+}
+
 static void brcmf_sdio_dpc(struct brcmf_sdio *bus)
 {
 	struct brcmf_sdio_dev *sdiod = bus->sdiodev;
@@ -3356,6 +3412,18 @@ static void brcmf_sdio_dpc(struct brcmf_sdio *bus)
 	int err = 0;
 
 	brcmf_dbg(SDIO, "Enter\n");
+	if (brcmf_sdio_wowl_dpc_deferred(bus)) {
+		atomic_set(&bus->ipend, 1);
+		return;
+	}
+
+	if (sdiod->wowl_enabled &&
+	    !sdiod->settings->bus.sdio.oob_irq_supported &&
+	    (sdiod->bus_if->state != BRCMF_BUS_UP ||
+	     sdiod->state != BRCMF_SDIOD_DATA)) {
+		atomic_set(&bus->ipend, 1);
+		return;
+	}
 
 	sdio_claim_host(bus->sdiodev->func1);
 
@@ -4614,6 +4682,16 @@ void brcmf_sdio_isr(struct brcmf_sdio *bus, bool in_isr)
 
 	/* Count the interrupt call */
 	bus->sdcnt.intrcount++;
+	if (brcmf_sdio_wowl_dpc_deferred(bus)) {
+		atomic_set(&bus->ipend, 1);
+		return;
+	}
+	if (!in_isr && bus->sdiodev->wowl_enabled &&
+	    (bus->sdiodev->bus_if->state != BRCMF_BUS_UP ||
+	     bus->sdiodev->state != BRCMF_SDIOD_DATA)) {
+		atomic_set(&bus->ipend, 1);
+		return;
+	}
 	if (in_isr)
 		atomic_set(&bus->ipend, 1);
 	else {
@@ -4745,28 +4823,130 @@ static void brcmf_sdio_bus_watchdog(struct brcmf_sdio *bus)
 	}
 }
 
+static int brcmf_sdio_wowl_resume(struct brcmf_sdio *bus)
+{
+	if (bus->sdiodev->wowl_enabled &&
+	    atomic_read(&bus->wowl_pm_state) != BRCMF_SDIO_WOWL_PM_RESUMING)
+		return -EAGAIN;
+
+	if (!bus->sdiodev->settings->bus.sdio.oob_irq_supported &&
+	    !bus->sdiodev->sd_irq_requested) {
+		int err;
+
+		err = brcmf_sdiod_intr_register(bus->sdiodev);
+		if (err)
+			return err;
+	}
+
+	brcmf_sdio_wowl_resumed_state(bus);
+	if (!atomic_read(&bus->ipend) && !atomic_read(&bus->intstatus))
+		return 0;
+
+	bus->dpc_triggered = true;
+	/* make sure dpc_triggered is true */
+	wmb();
+	while (READ_ONCE(bus->dpc_triggered)) {
+		bus->dpc_triggered = false;
+		brcmf_sdio_dpc(bus);
+		bus->idlecount = 0;
+	}
+
+	return 0;
+}
+
+static void brcmf_sdio_wowl_resume_retry(struct work_struct *work)
+{
+	struct delayed_work *dwork = to_delayed_work(work);
+	struct brcmf_sdio *bus = container_of(dwork, struct brcmf_sdio,
+					      wowl_resume_work);
+	int err;
+
+	if (bus->sdiodev->settings->sdio_in_isr)
+		mutex_lock(&bus->sdsem);
+	mutex_lock(&bus->wowl_pm_lock);
+	if (!bus->wowl_resume_retry_enabled ||
+	    !bus->sdiodev->wowl_enabled ||
+	    atomic_read(&bus->wowl_pm_state) != BRCMF_SDIO_WOWL_PM_RESUMING) {
+		mutex_unlock(&bus->wowl_pm_lock);
+		if (bus->sdiodev->settings->sdio_in_isr)
+			mutex_unlock(&bus->sdsem);
+		return;
+	}
+	bus->dpc_running = true;
+	err = brcmf_sdio_wowl_resume(bus);
+	bus->dpc_running = false;
+	mutex_unlock(&bus->wowl_pm_lock);
+	if (bus->sdiodev->settings->sdio_in_isr)
+		mutex_unlock(&bus->sdsem);
+
+	if (err) {
+		mutex_lock(&bus->wowl_pm_lock);
+		if (bus->wowl_resume_retry_enabled &&
+		    atomic_read(&bus->wowl_pm_state) ==
+			    BRCMF_SDIO_WOWL_PM_RESUMING)
+			queue_delayed_work(bus->brcmf_wq, &bus->wowl_resume_work,
+					   msecs_to_jiffies(100));
+		mutex_unlock(&bus->wowl_pm_lock);
+	}
+}
+
+static void brcmf_sdio_wowl_resume_failed(struct brcmf_sdio *bus, int err)
+{
+	if (err == -EAGAIN)
+		return;
+
+	brcmf_err("failed to register SDIO IB IRQ: %d\n", err);
+	mutex_lock(&bus->wowl_pm_lock);
+	if (bus->wowl_resume_retry_enabled &&
+	    atomic_read(&bus->wowl_pm_state) == BRCMF_SDIO_WOWL_PM_RESUMING)
+		queue_delayed_work(bus->brcmf_wq, &bus->wowl_resume_work,
+				   msecs_to_jiffies(100));
+	mutex_unlock(&bus->wowl_pm_lock);
+}
+
 static void brcmf_sdio_dataworker(struct work_struct *work)
 {
 	struct brcmf_sdio *bus = container_of(work, struct brcmf_sdio,
 					      datawork);
+	int err;
 
 	if (bus->sdiodev->settings->sdio_in_isr) {
-		if (mutex_trylock(&bus->sdsem)) {
-			bus->dpc_running = true;
+		if (!mutex_trylock(&bus->sdsem)) {
+			if (!brcmf_sdiod_freezing(bus->sdiodev))
+				return;
 
-			/* make sure dpc_running is true */
-			wmb();
-			while (READ_ONCE(bus->dpc_triggered)) {
-				bus->dpc_triggered = false;
-				brcmf_sdio_dpc(bus);
-				bus->idlecount = 0;
-			}
-			mutex_unlock(&bus->sdsem);
-			bus->dpc_running = false;
-			if (brcmf_sdiod_freezing(bus->sdiodev)) {
-				brcmf_sdiod_change_state(bus->sdiodev, BRCMF_SDIOD_DOWN);
-				brcmf_sdiod_try_freeze(bus->sdiodev);
-				brcmf_sdiod_change_state(bus->sdiodev, BRCMF_SDIOD_DATA);
+			/*
+			 * Suspend must wait for an active inline DPC to finish
+			 * so this worker can participate in the freezer.
+			 */
+			mutex_lock(&bus->sdsem);
+		}
+
+		bus->dpc_running = true;
+
+		/* make sure dpc_running is true */
+		wmb();
+		while (READ_ONCE(bus->dpc_triggered)) {
+			bus->dpc_triggered = false;
+			brcmf_sdio_dpc(bus);
+			bus->idlecount = 0;
+		}
+		mutex_unlock(&bus->sdsem);
+		bus->dpc_running = false;
+		if (brcmf_sdiod_freezing(bus->sdiodev)) {
+			brcmf_sdiod_change_state(bus->sdiodev, BRCMF_SDIOD_DOWN);
+			brcmf_sdiod_try_freeze(bus->sdiodev);
+			brcmf_sdiod_change_state(bus->sdiodev, BRCMF_SDIOD_DATA);
+			if (bus->sdiodev->wowl_enabled) {
+				mutex_lock(&bus->sdsem);
+				bus->dpc_running = true;
+				mutex_lock(&bus->wowl_pm_lock);
+				err = brcmf_sdio_wowl_resume(bus);
+				mutex_unlock(&bus->wowl_pm_lock);
+				if (err)
+					brcmf_sdio_wowl_resume_failed(bus, err);
+				bus->dpc_running = false;
+				mutex_unlock(&bus->sdsem);
 			}
 		}
 	} else {
@@ -4784,6 +4964,13 @@ static void brcmf_sdio_dataworker(struct work_struct *work)
 			brcmf_sdiod_change_state(bus->sdiodev, BRCMF_SDIOD_DOWN);
 			brcmf_sdiod_try_freeze(bus->sdiodev);
 			brcmf_sdiod_change_state(bus->sdiodev, BRCMF_SDIOD_DATA);
+			bus->dpc_running = true;
+			mutex_lock(&bus->wowl_pm_lock);
+			err = brcmf_sdio_wowl_resume(bus);
+			mutex_unlock(&bus->wowl_pm_lock);
+			if (err)
+				brcmf_sdio_wowl_resume_failed(bus, err);
+			bus->dpc_running = false;
 		}
 	}
 	return;
@@ -5969,6 +6156,9 @@ struct brcmf_sdio *brcmf_sdio_probe(struct brcmf_sdio_dev *sdiodev)
 	bus->sdiodev = sdiodev;
 	sdiodev->bus = bus;
 	skb_queue_head_init(&bus->glom);
+	INIT_DELAYED_WORK(&bus->wowl_resume_work, brcmf_sdio_wowl_resume_retry);
+	mutex_init(&bus->wowl_pm_lock);
+	bus->wowl_resume_retry_enabled = true;
 	bus->txbound = BRCMF_TXBOUND;
 	bus->rxbound = BRCMF_RXBOUND;
 	bus->txminmax = BRCMF_TXMINMAX;
@@ -6043,6 +6233,7 @@ struct brcmf_sdio *brcmf_sdio_probe(struct brcmf_sdio_dev *sdiodev)
 	/* Initialize DPC thread */
 	bus->dpc_triggered = false;
 	bus->dpc_running = false;
+	atomic_set(&bus->wowl_pm_state, BRCMF_SDIO_WOWL_PM_RESUMED);
 
 	/* default sdio bus header length for tx packet */
 	bus->tx_hdrlen = SDPCM_HWHDR_LEN + SDPCM_SWHDR_LEN;
@@ -6136,13 +6327,21 @@ void brcmf_sdio_remove(struct brcmf_sdio *bus)
 			bus->thr_rxf_ctl.p_task = NULL;
 		}
 
-		/* De-register interrupt handler */
+		mutex_lock(&bus->wowl_pm_lock);
+		bus->wowl_resume_retry_enabled = false;
+		mutex_unlock(&bus->wowl_pm_lock);
+		cancel_delayed_work_sync(&bus->wowl_resume_work);
+
+		/* Stop IRQ work before draining the data worker. */
+		brcmf_sdiod_intr_unregister(bus->sdiodev);
+		cancel_work_sync(&bus->datawork);
+
+		/* A running resume worker may have registered the IRQ again. */
 		brcmf_sdiod_intr_unregister(bus->sdiodev);
 
 		brcmf_detach(bus->sdiodev->dev);
 		brcmf_free(bus->sdiodev->dev);
 
-		cancel_work_sync(&bus->datawork);
 		if (bus->brcmf_wq)
 			destroy_workqueue(bus->brcmf_wq);
 
