@@ -17,6 +17,7 @@
 #include "common.h"
 #include "xtlv.h"
 #include "twt.h"
+#include "vendor_ifx.h"
 
 
 /*
@@ -166,6 +167,39 @@ static void brcmf_feat_iovar_enab_get(struct brcmf_if *ifp,
 	}
 }
 
+/**
+ * brcmf_feat_iovar_mbo_get() - determine MBO support through "mbo" iovar.
+ *
+ * @ifp: interface to query.
+ *
+ * The "mbo" iovar only exists when the firmware is built with WL_MBO, and
+ * its sub-command validator returns BCME_UNSUPPORTED unless MBO is enabled
+ * at runtime (MBO_ENAB). A successful GET of the cellular data capability
+ * therefore means MBO is really usable, independent of the "cap" string.
+ */
+static void brcmf_feat_iovar_mbo_get(struct brcmf_if *ifp)
+{
+	u8 buf[64] = {0};
+	struct bcm_iov_buf *iov = (struct bcm_iov_buf *)buf;
+	int fwret = 0;
+	int err;
+
+	iov->version = cpu_to_le16(IFX_MBO_IOV_VERSION);
+	iov->id = cpu_to_le16(IFX_MBO_CMD_CELLULAR_DATA_CAP);
+	iov->len = 0;
+
+	err = brcmf_fil_iovar_data_get(ifp, "mbo", buf, sizeof(buf), &fwret);
+	if (!err && !fwret) {
+		brcmf_dbg(INFO, "enabling feature: %s\n",
+			  brcmf_feat_names[BRCMF_FEAT_MBO]);
+		ifp->drvr->feat_flags[BRCMF_FEAT_MBO / 8] |=
+			BIT(BRCMF_FEAT_MBO % 8);
+	} else {
+		brcmf_dbg(TRACE, "%s feature check failed: err=%d fwret=%d\n",
+			  brcmf_feat_names[BRCMF_FEAT_MBO], err, fwret);
+	}
+}
+
 #define MAX_CAPS_BUFFER_SIZE	768
 static void brcmf_feat_firmware_capabilities(struct brcmf_if *ifp)
 {
@@ -287,6 +321,7 @@ void brcmf_feat_attach(struct brcmf_pub *drvr)
 
 	brcmf_feat_iovar_int_get(ifp, BRCMF_FEAT_FWSUP, "sup_wpa");
 	brcmf_feat_iovar_enab_get(ifp, BRCMF_FEAT_TWT, "twt", BRCMF_TWT_CMD_ENAB);
+	brcmf_feat_iovar_mbo_get(ifp);
 
 	for (i = 0; i < BRCMF_MAX_FEATURE_BYTES; i++) {
 		if (drvr->settings->feature_disable[i]) {
