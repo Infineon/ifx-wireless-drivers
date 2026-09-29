@@ -10236,8 +10236,8 @@ static int brcmf_setup_wiphy(struct wiphy *wiphy, struct brcmf_if *ifp)
 		brcmf_pno_wiphy_params(wiphy, gscan);
 	}
 	/* vendor commands/events support */
-	wiphy->vendor_commands = brcmf_vendor_cmds;
-	wiphy->n_vendor_commands = get_brcmf_num_vndr_cmds();
+	wiphy->n_vendor_commands =
+		brcmf_get_vndr_cmds(ifp, &wiphy->vendor_commands);
 	wiphy->vendor_events = brcmf_vendor_events;
 	wiphy->n_vendor_events = get_brcmf_num_vndr_evts();
 	brcmf_fweh_register(cfg->pub, BRCMF_E_PHY_TEMP,
