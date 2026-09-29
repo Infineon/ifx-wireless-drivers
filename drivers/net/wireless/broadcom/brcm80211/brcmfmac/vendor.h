@@ -73,5 +73,7 @@ s32 brcmf_wiphy_icmp_echo_req_event_handler(struct brcmf_if *ifp,
 					    const struct brcmf_event_msg *e,
 					    void *data);
 int get_brcmf_num_vndr_cmds(void);
+int brcmf_get_vndr_cmds(struct brcmf_if *ifp,
+			const struct wiphy_vendor_command **cmds);
 int get_brcmf_num_vndr_evts(void);
 #endif /* _vendor_h_ */

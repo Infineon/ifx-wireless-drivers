@@ -46,6 +46,7 @@
 #include <linux/hashtable.h>
 #include <linux/inet.h>
 #include "common.h"
+#include "feature.h"
 
 static const struct ifx_vendor_cmdstr ifx_vndr_cmdstr[] = {
 	{ "offload_config", ifx_vndr_cmdstr_offload_config},
@@ -496,6 +497,12 @@ int ifx_cfg80211_vndr_cmds_mbo(struct wiphy *wiphy,
 
 	vif = container_of(wdev, struct brcmf_cfg80211_vif, wdev);
 	ifp = vif->ifp;
+
+	if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MBO)) {
+		brcmf_err("MBO not supported by firmware\n");
+		return -EOPNOTSUPP;
+	}
+
 	mbo_iov = (struct bcm_iov_buf *)param;
 	mbo_iov->version = cpu_to_le16(IFX_MBO_IOV_VERSION);
 	mbo_xtlv = (struct bcm_xtlv *)mbo_iov->data;

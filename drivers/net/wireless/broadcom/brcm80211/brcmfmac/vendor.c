@@ -17,6 +17,7 @@
 #include "fwil.h"
 #include "common.h"
 #include "vendor_ifx.h"
+#include "feature.h"
 
 static int brcmf_cfg80211_vndr_cmds_dcmd_handler(struct wiphy *wiphy,
 						 struct wireless_dev *wdev,
@@ -504,6 +505,34 @@ int get_brcmf_num_vndr_cmds(void)
 	int num = ARRAY_SIZE(brcmf_vendor_cmds);
 
 	return num;
+}
+
+/* Per-adapter filtered copy of brcmf_vendor_cmds[], built once the real
+ * firmware capabilities are known (brcmf_feat_attach() has already run).
+ * Vendor sub-commands whose corresponding firmware feature is not present
+ * (e.g. MBO when the dongle FW was not built with WL_MBO) are dropped so
+ * that userspace (wpa_supplicant) never sees them advertised and therefore
+ * cannot mistakenly rely on unsupported firmware behaviour (e.g. adding
+ * the MBO IE to Probe Request/Association Request frames).
+ */
+int brcmf_get_vndr_cmds(struct brcmf_if *ifp,
+			const struct wiphy_vendor_command **cmds)
+{
+	static struct wiphy_vendor_command filtered[ARRAY_SIZE(brcmf_vendor_cmds)];
+	int i, n = 0;
+
+	for (i = 0; i < ARRAY_SIZE(brcmf_vendor_cmds); i++) {
+		if (brcmf_vendor_cmds[i].info.vendor_id == OUI_IFX &&
+		    brcmf_vendor_cmds[i].info.subcmd == IFX_VENDOR_SCMD_MBO &&
+		    !brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MBO)) {
+			brcmf_dbg(INFO, "FW does not support MBO, hiding vendor subcmd\n");
+			continue;
+		}
+		filtered[n++] = brcmf_vendor_cmds[i];
+	}
+
+	*cmds = filtered;
+	return n;
 }
 
 int get_brcmf_num_vndr_evts(void)
