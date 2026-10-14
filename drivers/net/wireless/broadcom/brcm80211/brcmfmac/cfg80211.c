@@ -8842,14 +8842,13 @@ brcmf_notify_ext_auth_request(struct brcmf_if *ifp,
 	brcmf_dbg(INFO, "Enter: event %s (%d) received\n",
 		  brcmf_fweh_event_name(e->event_code), e->event_code);
 
-	if (drvr->wlc_ver.wlc_ver_major > BRCMF_AUTH_STATUS_V2_FW_MAJOR ||
-	    (drvr->wlc_ver.wlc_ver_major == BRCMF_AUTH_STATUS_V2_FW_MAJOR &&
-	    drvr->wlc_ver.wlc_ver_minor >= BRCMF_AUTH_STATUS_V2_FW_MINOR)) {
+	/* v1 is shorter than v2 header, and v1 flags may equal 2 (ABORT),
+	 * so check both length and version to detect v2.
+	 */
+	if (e->datalen >= sizeof(*auth_req_v2) &&
+	    le16_to_cpu(((struct brcmf_auth_req_status_info_le_v2 *)data)->version) ==
+	    BRCMF_AUTH_REQ_STATUS_VER_2) {
 		auth_req_v2 = (struct brcmf_auth_req_status_info_le_v2 *)data;
-		if (e->datalen < sizeof(*auth_req_v2)) {
-			brcmf_err("Ext auth req event data too small. Ignoring event\n");
-			return -EINVAL;
-		}
 		/* Inform bss info to cfg80211 layer as during roaming
 		 * Supplicant might not have scan results,if scan results
 		 * are not found the SAE auth uses HNP by default and
@@ -8857,6 +8856,11 @@ brcmf_notify_ext_auth_request(struct brcmf_if *ifp,
 		 */
 		if (e->datalen > sizeof(*auth_req_v2)) {
 			bi = (struct brcmf_bss_info_le *)&auth_req_v2->bss_info_le;
+			if (e->datalen - sizeof(*auth_req_v2) < sizeof(*bi) ||
+			    e->datalen - sizeof(*auth_req_v2) < le32_to_cpu(bi->length)) {
+				brcmf_err("Ext auth req bss info truncated. Ignoring event\n");
+				return -EINVAL;
+			}
 			if (bi) {
 				err = brcmf_inform_single_bss(cfg, bi);
 				if (err) {
@@ -8874,7 +8878,8 @@ brcmf_notify_ext_auth_request(struct brcmf_if *ifp,
 		params.action = NL80211_EXTERNAL_AUTH_START;
 		params.key_mgmt_suite = ntohl(WLAN_AKM_SUITE_SAE);
 		params.status = WLAN_STATUS_SUCCESS;
-		params.ssid.ssid_len = min_t(u32, IEEE80211_MAX_SSID_LEN, auth_req_v2->ssid_len);
+		params.ssid.ssid_len = min_t(u32, IEEE80211_MAX_SSID_LEN,
+					     le32_to_cpu(auth_req_v2->ssid_len));
 		memcpy(params.ssid.ssid, auth_req_v2->ssid, params.ssid.ssid_len);
 		memcpy(params.bssid, auth_req_v2->peer_mac, ETH_ALEN);
 	} else {

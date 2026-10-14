@@ -15,8 +15,7 @@
 #define BRCMF_AF_PARAM_V2_FW_MAJOR 13
 #define BRCMF_AF_PARAM_V2_FW_MINOR 2
 
-#define BRCMF_AUTH_STATUS_V2_FW_MAJOR 13
-#define BRCMF_AUTH_STATUS_V2_FW_MINOR 3
+#define BRCMF_AUTH_REQ_STATUS_VER_2 2
 
 /* ARP Offload feature flags for arp_ol iovar */
 #define BRCMF_ARP_OL_AGENT		0x00000001
