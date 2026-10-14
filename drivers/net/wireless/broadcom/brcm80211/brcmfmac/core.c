@@ -1872,6 +1872,8 @@ void brcmf_fw_crashed(struct device *dev)
 	struct brcmf_pub *drvr = bus_if->drvr;
 
 	bphy_err(drvr, "Firmware has halted or crashed\n");
+	/* Avoid iovars if fw has already crashed */
+	brcmf_bus_change_state(bus_if, BRCMF_BUS_DOWN);
 
 	brcmf_dev_coredump(dev);
 

@@ -231,6 +231,7 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 #define BRCMF_SHARED_DMA_RINGUPD_LEN_OFFSET	64
 #define BRCMF_SHARED_DMA_RINGUPD_ADDR_OFFSET	68
 #define BRCMF_SHARED_HOST_CAP_OFFSET		84
+#define BRCMF_SHARED_HOST_TRAP_ADDR_OFFSET	88
 
 #define BRCMF_RING_H2D_RING_COUNT_OFFSET	0
 #define BRCMF_RING_D2H_RING_COUNT_OFFSET	1
@@ -254,6 +255,7 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 
 #define BRCMF_DMA_D2H_SCRATCH_BUF_LEN		8
 #define BRCMF_DMA_D2H_RINGUPD_BUF_LEN		1024
+#define BRCMF_FW_TRAP_BUF_LEN			4
 
 #define BRCMF_D2H_DEV_D3_ACK			0x00000001
 #define BRCMF_D2H_DEV_DS_ENTER_REQ		0x00000002
@@ -327,6 +329,8 @@ struct brcmf_pcie_shared_info {
 	dma_addr_t scratch_dmahandle;
 	void *ringupd;
 	dma_addr_t ringupd_dmahandle;
+	void *trap;
+	dma_addr_t trap_dmahandle;
 	u8 version;
 };
 
@@ -1255,6 +1259,27 @@ static u32 brcmf_pcie_read_mb_data(struct brcmf_pciedev_info *devinfo)
 	return dtoh_mb_data;
 }
 
+static bool brcmf_pcie_check_fw_trap(struct brcmf_pciedev_info *devinfo)
+{
+	struct brcmf_bus *bus = dev_get_drvdata(&devinfo->pdev->dev);
+	u32 trap_data;
+
+	if (devinfo->shared.version < BRCMF_PCIE_SHARED_VERSION_6 ||
+	    !devinfo->shared.trap)
+		return false;
+
+	trap_data = le32_to_cpu(READ_ONCE(*(__le32 *)devinfo->shared.trap));
+	if (!(trap_data & BRCMF_D2H_DEV_FWHALT))
+		return false;
+
+	WRITE_ONCE(*(__le32 *)devinfo->shared.trap, cpu_to_le32(0));
+
+	brcmf_err(bus, "Firmware trapped, trap data 0x%08x\n", trap_data);
+	devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
+	brcmf_fw_crashed(&devinfo->pdev->dev);
+	return true;
+}
+
 void brcmf_pcie_handle_mb_data(struct brcmf_bus *bus_if, u32 d2h_mb_data)
 {
 	struct brcmf_pciedev *buspub = bus_if->bus_priv.pcie;
@@ -1278,6 +1303,7 @@ void brcmf_pcie_handle_mb_data(struct brcmf_bus *bus_if, u32 d2h_mb_data)
 
 	if (d2h_mb_data & BRCMF_D2H_DEV_FWHALT) {
 		brcmf_dbg(INFO, "D2H_MB_DATA: FW HALT\n");
+		devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
 		brcmf_fw_crashed(&devinfo->pdev->dev);
 	}
 }
@@ -1413,7 +1439,8 @@ static irqreturn_t brcmf_pcie_isr_thread(int irq, void *arg)
 			brcmf_pcie_handle_mb_data(bus, d2h_mbdata);
 		}
 		if (status & devinfo->reginfo->int_d2h_db) {
-			if (devinfo->state == BRCMFMAC_PCIE_STATE_UP)
+			if (devinfo->state == BRCMFMAC_PCIE_STATE_UP &&
+			    !brcmf_pcie_check_fw_trap(devinfo))
 				brcmf_proto_msgbuf_rx_trigger(
 							&devinfo->pdev->dev);
 		}
@@ -1855,16 +1882,27 @@ fail:
 static void
 brcmf_pcie_release_scratchbuffers(struct brcmf_pciedev_info *devinfo)
 {
-	if (devinfo->shared.scratch)
+	if (devinfo->shared.trap) {
+		dma_free_coherent(&devinfo->pdev->dev,
+				  BRCMF_FW_TRAP_BUF_LEN,
+				  devinfo->shared.trap,
+				  devinfo->shared.trap_dmahandle);
+		devinfo->shared.trap = NULL;
+	}
+	if (devinfo->shared.scratch) {
 		dma_free_coherent(&devinfo->pdev->dev,
 				  BRCMF_DMA_D2H_SCRATCH_BUF_LEN,
 				  devinfo->shared.scratch,
 				  devinfo->shared.scratch_dmahandle);
-	if (devinfo->shared.ringupd)
+		devinfo->shared.scratch = NULL;
+	}
+	if (devinfo->shared.ringupd) {
 		dma_free_coherent(&devinfo->pdev->dev,
 				  BRCMF_DMA_D2H_RINGUPD_BUF_LEN,
 				  devinfo->shared.ringupd,
 				  devinfo->shared.ringupd_dmahandle);
+		devinfo->shared.ringupd = NULL;
+	}
 }
 
 static int brcmf_pcie_init_scratchbuffers(struct brcmf_pciedev_info *devinfo)
@@ -1906,6 +1944,22 @@ static int brcmf_pcie_init_scratchbuffers(struct brcmf_pciedev_info *devinfo)
 	addr = devinfo->shared.tcm_base_address +
 	       BRCMF_SHARED_DMA_RINGUPD_LEN_OFFSET;
 	brcmf_pcie_write_tcm32(devinfo, addr, BRCMF_DMA_D2H_RINGUPD_BUF_LEN);
+
+	if (devinfo->shared.version >= BRCMF_PCIE_SHARED_VERSION_6) {
+		devinfo->shared.trap =
+			dma_alloc_coherent(&devinfo->pdev->dev,
+					   BRCMF_FW_TRAP_BUF_LEN,
+					   &devinfo->shared.trap_dmahandle,
+					   GFP_KERNEL);
+		if (!devinfo->shared.trap)
+			goto fail;
+
+		addr = devinfo->shared.tcm_base_address +
+		       BRCMF_SHARED_HOST_TRAP_ADDR_OFFSET;
+		address = (u64)devinfo->shared.trap_dmahandle;
+		brcmf_pcie_write_tcm32(devinfo, addr, address & 0xffffffff);
+		brcmf_pcie_write_tcm32(devinfo, addr + 4, address >> 32);
+	}
 	return 0;
 
 fail:
