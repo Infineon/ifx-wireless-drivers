@@ -155,6 +155,7 @@ struct brcmf_p2p_info {
 	unsigned long af_tx_sent_jiffies;
 	struct completion wait_next_af;
 	bool gon_req_action;
+	bool skip_gon_peer_scan;
 	bool block_gon_req_tx;
 	bool p2pdev_dynamically;
 	bool wait_for_offchan_complete;
