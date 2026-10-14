@@ -1468,6 +1468,9 @@ int brcmf_p2p_notify_action_frame_rx(struct brcmf_if *ifp,
 			  &p2p->status);
 		/* Stop waiting for next AF. */
 		brcmf_p2p_stop_wait_next_action_frame(cfg);
+
+		if (action == P2P_PAF_DEVDIS_RSP)
+			p2p->skip_gon_peer_scan = true;
 	}
 
 	mgmt_frame = kzalloc(offsetof(struct ieee80211_mgmt, u) +
@@ -1668,6 +1671,16 @@ static s32 brcmf_p2p_pub_af_tx(struct brcmf_cfg80211_info *cfg,
 		p2p->gon_req_action = true;
 		/* increase dwell time to wait for RESP frame */
 		af_params->dwell_time = cpu_to_le32(P2P_AF_MED_DWELL_TIME);
+
+		/* CERT-P2P-5.1.18 requires the GO Negotiation sent immediately
+		 * after Device Discoverability completes. The peer channel is
+		 * already known and the peer is awake only for a short window,
+		 * so consume the one-shot flag and skip the channel search.
+		 */
+		if (p2p->skip_gon_peer_scan) {
+			p2p->skip_gon_peer_scan = false;
+			config_af_params->search_channel = false;
+		}
 		break;
 	case P2P_PAF_GON_RSP:
 		p2p->next_af_subtype = act_frm->subtype + 1;
