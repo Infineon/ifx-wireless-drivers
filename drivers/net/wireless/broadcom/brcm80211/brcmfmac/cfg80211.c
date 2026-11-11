@@ -1374,6 +1374,21 @@ static struct wireless_dev *brcmf_cfg80211_add_iface(struct wiphy *wiphy,
 	int err;
 
 	brcmf_dbg(TRACE, "enter: %s type %d\n", name, type);
+	switch (type) {
+	case NL80211_IFTYPE_STATION:
+	case NL80211_IFTYPE_AP:
+	case NL80211_IFTYPE_MONITOR:
+	case NL80211_IFTYPE_P2P_CLIENT:
+	case NL80211_IFTYPE_P2P_GO:
+		if (!strchr(name, '%') && __dev_get_by_name(wiphy_net(wiphy), name)) {
+			bphy_err(drvr, "interface name %s already exists\n", name);
+			return ERR_PTR(-EEXIST);
+		}
+		break;
+	default:
+		break;
+	}
+
 	err = brcmf_vif_add_validate(wiphy_to_cfg(wiphy), type);
 	if (err) {
 		bphy_err(drvr, "iface validation failed: err=%d\n", err);
