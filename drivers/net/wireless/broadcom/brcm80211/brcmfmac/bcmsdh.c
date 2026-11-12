@@ -1349,6 +1349,8 @@ fail:
 	dev_set_drvdata(&func->dev, NULL);
 	dev_set_drvdata(&sdiodev->func1->dev, NULL);
 	dev_set_drvdata(&sdiodev->func2->dev, NULL);
+	if (sdiodev->func3)
+		dev_set_drvdata(&sdiodev->func3->dev, NULL);
 	kfree(sdiodev);
 	kfree(bus_if);
 	return err;
@@ -1358,11 +1360,23 @@ static void brcmf_ops_sdio_remove(struct sdio_func *func)
 {
 	struct brcmf_bus *bus_if;
 	struct brcmf_sdio_dev *sdiodev;
+	struct device *f2_dev = NULL;
 
 	brcmf_dbg(SDIO, "Enter\n");
 	brcmf_dbg(SDIO, "sdio vendor ID: 0x%04x\n", func->vendor);
 	brcmf_dbg(SDIO, "sdio device ID: 0x%04x\n", func->device);
 	brcmf_dbg(SDIO, "Function: %d\n", func->num);
+
+	/* An mmc rescan may remove F1 while the F2 probe is still running or
+	 * unwinding after failure; that probe owns and may free bus_if and
+	 * sdiodev. The driver core holds the F2 device lock across probe, so
+	 * take it here to serialize, then re-read drvdata under the lock.
+	 */
+	if (func->num == SDIO_FUNC_1 && func->card->sdio_funcs >= 2 &&
+	    func->card->sdio_func[SDIO_FUNC_2 - 1])
+		f2_dev = &func->card->sdio_func[SDIO_FUNC_2 - 1]->dev;
+	if (f2_dev)
+		device_lock(f2_dev);
 
 	bus_if = dev_get_drvdata(&func->dev);
 	if (bus_if) {
@@ -1372,7 +1386,7 @@ static void brcmf_ops_sdio_remove(struct sdio_func *func)
 		brcmf_sdiod_intr_unregister(sdiodev);
 
 		if (func->num != SDIO_FUNC_1)
-			return;
+			goto out;
 
 		/* only proceed with rest of cleanup if func 1 */
 		brcmf_sdiod_remove(sdiodev);
@@ -1388,6 +1402,9 @@ static void brcmf_ops_sdio_remove(struct sdio_func *func)
 		kfree(sdiodev);
 	}
 
+out:
+	if (f2_dev)
+		device_unlock(f2_dev);
 	brcmf_dbg(SDIO, "Exit\n");
 }
 
