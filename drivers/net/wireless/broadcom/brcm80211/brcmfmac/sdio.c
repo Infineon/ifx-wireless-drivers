@@ -6306,12 +6306,13 @@ fail:
 /* Detach and free everything */
 void brcmf_sdio_remove(struct brcmf_sdio *bus)
 {
-	struct brcmf_bus *bus_if = bus->sdiodev->bus_if;
+	struct brcmf_bus *bus_if;
 	u32 reg_val, read_reg;
 	int err = 0;
 
 	brcmf_dbg(TRACE, "Enter\n");
 	if (bus) {
+		bus_if = bus->sdiodev->bus_if;
 		if (BRCMF_BUS_TUNING_L2_ON() || BRCMF_BUS_TUNING_L3_ON())
 			brcmf_sdio_get_err_cnt_status(bus, __func__, 0, true);
 		if (BRCMF_BUS_TUNING_L4_ON())
@@ -6479,6 +6480,7 @@ void brcmf_sdio_remove(struct brcmf_sdio *bus)
 		mmc_hw_reset(bus->sdiodev->func1->card);
 		sdio_release_host(bus->sdiodev->func1);
 #endif
+		bus->sdiodev->bus = NULL;
 		kfree(bus->rxbuf);
 		kfree(bus->hdrbuf);
 		kfree(bus);
