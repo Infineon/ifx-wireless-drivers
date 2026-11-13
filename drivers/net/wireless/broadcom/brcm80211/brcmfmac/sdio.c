@@ -5985,16 +5985,18 @@ free:
 		brcmf_err("global_init_retry:%d\n", global_init_retry);
 
 		/* start by unregistering irqs */
-		brcmf_sdiod_intr_unregister(bus->sdiodev);
+		brcmf_sdiod_intr_unregister(sdiod);
 
-		brcmf_sdiod_remove(bus->sdiodev);
+		/* This frees bus (sdiod->bus); bus must not be used after it. */
+		brcmf_sdiod_remove(sdiod);
+		bus = NULL;
 
 		/* reset the adapter */
-		sdio_claim_host(bus->sdiodev->func1);
-		mmc_hw_reset(bus->sdiodev->func1->card);
-		sdio_release_host(bus->sdiodev->func1);
+		sdio_claim_host(sdiod->func1);
+		mmc_hw_reset(sdiod->func1->card);
+		sdio_release_host(sdiod->func1);
 
-		brcmf_bus_change_state(bus->sdiodev->bus_if, BRCMF_BUS_DOWN);
+		brcmf_bus_change_state(sdiod->bus_if, BRCMF_BUS_DOWN);
 		return;
 	}
 
