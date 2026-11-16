@@ -199,6 +199,8 @@ enum brcmf_if_remove_mode {
  * @ndev: associated network device.
  * @multicast_work: worker object for multicast provisioning.
  * @ndoffload_work: worker object for neighbor discovery offload configuration.
+ * @work_lock: serializes work scheduling against interface teardown.
+ * @work_stopping: when set, no new interface work may be scheduled.
  * @fws_desc: interface specific firmware-signalling descriptor.
  * @ifidx: interface index in device firmware.
  * @bsscfgidx: index of bss associated with this interface.
@@ -214,6 +216,8 @@ struct brcmf_if {
 	struct net_device *ndev;
 	struct work_struct multicast_work;
 	struct work_struct ndoffload_work;
+	spinlock_t work_lock;		/* serializes work scheduling vs teardown */
+	bool work_stopping;
 	struct brcmf_fws_mac_descriptor *fws_desc;
 	int ifidx;
 	s32 bsscfgidx;
