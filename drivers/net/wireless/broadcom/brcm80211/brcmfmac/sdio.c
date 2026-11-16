@@ -6180,6 +6180,7 @@ int brcmf_sdio_probe(struct brcmf_sdio_dev *sdiodev)
 	INIT_DELAYED_WORK(&bus->wowl_resume_work, brcmf_sdio_wowl_resume_retry);
 	mutex_init(&bus->wowl_pm_lock);
 	bus->wowl_resume_retry_enabled = true;
+	INIT_WORK(&bus->datawork, brcmf_sdio_dataworker);
 	bus->txbound = BRCMF_TXBOUND;
 	bus->rxbound = BRCMF_RXBOUND;
 	bus->txminmax = BRCMF_TXMINMAX;
@@ -6194,7 +6195,6 @@ int brcmf_sdio_probe(struct brcmf_sdio_dev *sdiodev)
 		goto fail;
 	}
 	brcmf_sdiod_freezer_count(sdiodev);
-	INIT_WORK(&bus->datawork, brcmf_sdio_dataworker);
 	bus->brcmf_wq = wq;
 
 	/* attempt to attach to the dongle */
