@@ -447,11 +447,22 @@ static int brcmf_netdev_set_mac_address(struct net_device *ndev, void *addr)
 	return err;
 }
 
+static void brcmf_schedule_if_work(struct brcmf_if *ifp,
+				   struct work_struct *work)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&ifp->work_lock, flags);
+	if (!ifp->work_stopping)
+		schedule_work(work);
+	spin_unlock_irqrestore(&ifp->work_lock, flags);
+}
+
 static void brcmf_netdev_set_multicast_list(struct net_device *ndev)
 {
 	struct brcmf_if *ifp = netdev_priv(ndev);
 
-	schedule_work(&ifp->multicast_work);
+	brcmf_schedule_if_work(ifp, &ifp->multicast_work);
 }
 
 /**
@@ -1278,6 +1289,8 @@ struct brcmf_if *brcmf_add_if(struct brcmf_pub *drvr, s32 bsscfgidx, s32 ifidx,
 
 	init_waitqueue_head(&ifp->pend_8021x_wait);
 	spin_lock_init(&ifp->netif_stop_lock);
+	spin_lock_init(&ifp->work_lock);
+	ifp->work_stopping = false;
 	BRCMF_IF_STA_LIST_LOCK_INIT(ifp);
 	 /* Initialize STA info list */
 	INIT_LIST_HEAD(&ifp->sta_list);
@@ -1301,6 +1314,7 @@ static void brcmf_del_if(struct brcmf_pub *drvr, s32 bsscfgidx,
 			 enum brcmf_if_remove_mode mode)
 {
 	struct brcmf_if *ifp;
+	unsigned long flags;
 	int ifidx;
 
 	ifp = drvr->iflist[bsscfgidx];
@@ -1308,6 +1322,12 @@ static void brcmf_del_if(struct brcmf_pub *drvr, s32 bsscfgidx,
 		bphy_err(drvr, "Null interface, bsscfgidx=%d\n", bsscfgidx);
 		return;
 	}
+
+	/* Close the work gate so no producer can queue new work */
+	spin_lock_irqsave(&ifp->work_lock, flags);
+	ifp->work_stopping = true;
+	spin_unlock_irqrestore(&ifp->work_lock, flags);
+
 	brcmf_dbg(TRACE, "Enter, bsscfgidx=%d, ifidx=%d\n", bsscfgidx,
 		  ifp->ifidx);
 	ifidx = ifp->ifidx;
@@ -1550,7 +1570,7 @@ static int brcmf_inet6addr_changed(struct notifier_block *nb,
 		break;
 	}
 
-	schedule_work(&ifp->ndoffload_work);
+	brcmf_schedule_if_work(ifp, &ifp->ndoffload_work);
 
 	return NOTIFY_OK;
 }
