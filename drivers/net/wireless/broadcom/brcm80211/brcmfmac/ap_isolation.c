@@ -623,7 +623,15 @@ static bool brcmf_check_gateway_bounce_attack(struct brcmf_pub *drvr, struct brc
 	if (!drvr || !ifp || !eh || !pktdata || pktlen < ETH_HLEN)
 		return false;
 
+	/* Gateway bounce only matters when clients are isolated from each other */
+	if (!ifp->ap_isolate)
+		return false;
+
 	if (!brcmf_find_sta(ifp, eh->h_source))
+		return false;
+
+	/* L2 DA already points to another STA: plain intra-BSS forwarding, not a bounce */
+	if (brcmf_find_sta(ifp, eh->h_dest))
 		return false;
 
 	switch (ntohs(eh->h_proto)) {
