@@ -243,6 +243,7 @@ struct brcmf_if {
 	spinlock_t twt_sess_list_lock;
 	struct timer_list twt_evt_timeout;	/* TWT event timeout */
 	bool fmac_pkt_fwd_en;
+	bool ap_isolate;
 	struct brcmf_ip_map_table *ip_map_table;
 };
 

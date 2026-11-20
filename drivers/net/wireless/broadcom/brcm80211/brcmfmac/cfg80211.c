@@ -7589,6 +7589,8 @@ brcmf_cfg80211_change_bss(struct wiphy *wiphy, struct net_device *dev,
 		ret = brcmf_fil_iovar_int_set(ifp, "ap_isolate", ap_isolate, NULL);
 		if (ret < 0)
 			brcmf_err("ap_isolate iovar failed: ret=%d\n", ret);
+		else
+			ifp->ap_isolate = !!ap_isolate;
 	}
 
 	/* Get ap_isolate value from firmware to detemine whether fmac */

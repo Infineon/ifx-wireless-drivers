@@ -1281,8 +1281,8 @@ brcmf_msgbuf_process_rx_complete(struct brcmf_msgbuf *msgbuf, void *buf,
 				brcmf_err("Unable to do skb copy\n");
 			}
 		}
-	} else if (!ifp->isap) {
-		/* STA mode: GTK abuse attack check (CVE AirSnitch mitigation) */
+	} else {
+		/* AP without host forwarding and STA: GTK abuse / gateway bounce check */
 		eh = (struct ethhdr *)(skb->data);
 		if (brcmf_ap_isolation_rx(msgbuf->drvr, ifp, eh, skb->data,
 					  skb->len)) {
